@@ -19,6 +19,7 @@ broker. A kraken-style workspace, proposals-only.
 3. [Architecture overview](#3-architecture-overview)
 4. [Agent roster (parallel blocks)](#4-agent-roster-parallel-blocks)
 5. [Supervisor model](#5-supervisor-model)
+   - [5.1 Runtime-watchlist dynamics (hot add/remove)](#51-runtime-watchlist-dynamics-hot-addremove)
 6. [Watchlist](#6-watchlist)
 7. [Proposal model](#7-proposal-model)
 8. [Project structure](#8-project-structure)
@@ -165,8 +166,9 @@ weekly review).
 | `SUPERVISOR` | deterministic py | loop tick | — | orchestrator, no LLM |
 
 The supervisor instantiates the market-analyst class once per watchlist
-entry (`len(watchlist.yaml)`), so adding a 5th stock automatically adds a
-`MARK-5` block next cycle — the roster follows the config.
+entry (`len(watchlist.yaml)`) **at cycle time**, so adding or removing a
+stock at runtime automatically adds a `MARK-5` block next cycle or drops
+one — the roster follows the live config (see §5.1).
 
 Parallelism model (kraken S12 pattern): the supervisor fans out analyst
 agents concurrently (`asyncio.gather` with per-agent `wait_for` timeouts);
@@ -183,7 +185,8 @@ except at this merge barrier.
 - **Runs:** every 30 min per symbol, scheduled **concurrently** — one
   instance per watchlist symbol (4-way parallel on the default list), timeout
   300 s each; the whole fan-out is bounded by the slowest instance, not their
-  sum.
+  sum. Instances are spawned/retired automatically as the user edits the
+  watchlist (§5.1) — no restart, no code change.
 - **Inputs (read-only tools):** `get_quote`, `get_history`, `get_fx_rate`,
   `list_watchlist` — watchlist-guarded (its instance is pinned to 1 symbol).
 - **Outputs:** `MarketBrief` JSON: regime tag (crisis/normal/calm), levels
@@ -254,6 +257,59 @@ INTERVALS:      market 1800 s, news 3600 s, sector 7200 s, proposal 3600 s
   briefs/proposals persist to SQLite + files; the user (or a manual
   `openpaw_send.py --file` call) forwards whatever he wants.
 
+### 5.1 Runtime-watchlist dynamics (hot add/remove)
+
+The watchlist is **live config, not a fixed roster**. The user may edit
+`config/watchlist.yaml` at any moment while the supervisor runs in tmux; the
+system reacts **within one cycle, without restart**:
+
+```
+user edits watchlist.yaml (add/remove stock or feed)
+      │
+      ▼
+supervisor detects change (mtime + content hash check each loop tick)
+      │  invalid YAML / unknown symbol format → reject change,
+      │  keep last-good roster, log warning row (status CLI shows it)
+      ▼
+roster diff vs running agents:
+      ADDED symbol   → spawn MARK-n instance next fan-out wave
+                       (warm-up: backfill candles before first brief)
+      REMOVED symbol → cancel pending/in-flight run (best effort),
+                       mark agent 'retired' in heartbeats, keep its
+                       briefs/candles/proposals in DB (audit trail)
+                       → proposal builder stops proposing for it;
+                         last open proposal stays with the user
+      FEED added/removed → news analyst rebuilds its feed set next cycle
+      │
+      ▼
+per-agent heartbeats/freeze state reset for new instances only;
+existing agents keep their history
+```
+
+Rules:
+
+- **Only deterministic code reads the file** — the roster is derived
+  purely from `watchlist.yaml` + `kv` mirror (`watchlist_hash`); two
+  supervisors can never diverge on what "the list" is.
+- **Validation gate:** each candidate symbol must resolve to a unique
+  yfinance ticker and pass the same guard class used by market tools
+  (`S01`); a bad entry never takes down the loop — it is rejected and
+  reported via `supervisor status`.
+- **No orphaned agents:** removal cancels the instance before the next
+  wave; a mid-cycle removal waits until the current `gather()` returns
+  (never half-kills an LLM call).
+- **Proposal lifecycle is untouched by removals:** existing proposals for a
+  removed stock stay `open` until the user marks them; nothing is
+  auto-closed behind his back.
+- `watchlist.yaml` remains the single knob — no CLI needed, but
+  `supervisor watchlist` prints the live roster, hash and last-valid/last-error
+  timestamps for verification.
+- Currency handling for new entries: new USD-quote symbols reuse the
+  existing `EURUSD=X` FX tool without config changes (same sector-analyst
+  context); a stock quoted in something other than EUR/USD is accepted but
+  flagged in its first brief until the user adds an FX pair mapping.
+
+
 ## 6. Watchlist
 
 User-provided; source of truth `config/watchlist.yaml`.
@@ -268,6 +324,10 @@ User-provided; source of truth `config/watchlist.yaml`.
 Mixed EUR/USD: proposals always state currency; MarketClient exposes an
 `EURUSD=X` reference-rate tool for context. Feeds (per-symbol + sector) are
 configured in `watchlist.yaml`, never hardcoded.
+
+**This list is editable at runtime** (add/remove stocks or feeds while the
+supervisor runs); the system adapts next cycle without restart — mechanics
+and safety rules in §5.1.
 
 ## 7. Proposal model
 
@@ -424,11 +484,21 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
 
 ### Stage D — Orchestration (lighter than kraken)
 
-- ☐ **[S12] Supervisor** (~4h) — asyncio loop + parallel fan-out
+- ☐ **[S12] Supervisor core** (~4h) — asyncio loop + parallel fan-out
   (`asyncio.gather`, per-agent `wait_for` timeouts), timer table, heartbeats +
-  freeze (2 misses), spend budget + downgrade, `pause`/`resume`, `run`/`run-once`/`status` CLI. **No dispatch agent, no SSH tunnel automation, no
-  hourly OpenPaw forwarding.** *Done:* `run-once market` writes 4 briefs;
+  freeze (2 misses), spend budget + downgrade, `pause`/`resume`,
+  `run`/`run-once`/`status` CLI. **No dispatch agent, no SSH tunnel automation,
+  no hourly OpenPaw forwarding.** *Done:* `run-once market` writes 4 briefs;
   freeze test green; 2 h+ in tmux clean.
+- ☐ **[S12b] Runtime-watchlist dynamics** (~3h) — §5.1: per-tick
+  mtime+content-hash detection, validation gate via the S01 loader/guard,
+  roster diffing (spawn/warm-up new market instances, gracefully retire
+  removed ones), `kv` `watchlist_hash` mirror, `supervisor watchlist`
+  introspection; roster changes apply at wave boundaries only, DB history
+  kept. *Done:* integration test — live supervisor picks up an added symbol
+  within one cycle (fake client) and retires a removed one without losing
+  proposals or freezing untouched agents; invalid YAML keeps last-good
+  roster.
 - ☐ **[S13] Proposal tracking** (~2h) — CLI `propose.py list|show|mark <id>
   acted|dismissed|superseded` + weekly review append to
   `notes/experiments.md`. *Done:* status changes persist; weekly file grows.
@@ -445,7 +515,8 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
 - **M1** = Stage A done (S01–S04) — data + config foundation
 - **M2** = Stage B done (S05–S08b) — parallel briefs for all four stocks
 - **M3** = Stage C done (S09–S11) — **first proposal files + manual OpenPaw send**
-- **M4** = Stage D done (S12–S13) — scheduled parallel runs + proposal tracking
+- **M4** = Stage D done (S12–S13) — scheduled parallel runs, **hot
+  add/remove of stocks without restart**, proposal tracking
 - **M5** (optional) = S14–S15 — position-aware proposals + backtester
 
 ## 13. Out of scope / deferred
@@ -453,7 +524,10 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
 Order execution, broker API keys/connectivity, approval tokens, paper
 executor fills, auto-dispatch to OpenPaw, live-trading gate (S16 of kraken),
 per-symbol intraday 5-min crisis cadence (only if the user later asks for
-tighter loops).
+tighter loops). Dynamic-roster *limits* (§5.1 is additive by design):
+the number of parallel market instances is soft-capped by the LLM spend
+budget and the yfinance rate budget — a very large watchlist degrades
+cadence, it never breaks the loop.
 
 ## 14. Resume-anywhere protocol
 
