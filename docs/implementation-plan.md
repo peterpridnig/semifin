@@ -44,7 +44,7 @@ in `results/proposals/`, or forwards one manually via `openpaw_send.py --file`.
 | Infineon | `IFX.DE` | XETRA | EUR | liquid, fine |
 | Intel | `INTC` | NASDAQ | USD | fine |
 | MaxLinear | `MXL` | US (NASDAQ) | USD | verify exchange mapping during setup |
-| Osram | ☐ TBD | ☐ TBD | ☐ TBD | **Open question:** Osram Licht was delisted 2021 (ams takeover). Likely intended instrument is ams-OSRAM AG (SIX: `AMS`, OTCQX: `AMSSY`) — needs user confirmation |
+| Osram | ams-OSRAM AG — SIX `AMS` (`AMS.SW` on yfinance) | XETRA also lists it (`AMS.DE`) | EUR/CHF | User-confirmed 2026-12-20: **ams-OSRAM** meant; S01 verifies price-data quality of `AMS.SW` vs `AMS.DE` and picks the better feed |
 
 Mixed EUR/USD: proposals always state currency; MarketClient exposes an
 `EURUSD=X` reference-rate tool for context.
@@ -105,7 +105,7 @@ manual status updates feed the weekly review. Every proposal carries the
 ### Stage A — Foundations (no behaviour to break)
 - ☐ **[S01] Watchlist config + loader** (~2h) — `config/watchlist.yaml`
   (symbols, feeds, capital settings) + `skills/fintech/config.py` loader with
-  symbol validation. Resolves the Osram instrument question.
+  symbol validation. Osram resolved: ams-OSRAM (user-confirmed). Verify AMS.SW vs AMS.DE data quality.
   *Done:* unknown symbols rejected; 4 stocks load.
 - ☐ **[S02] `src/db.py`** (~2h) — SQLite/WAL: `heartbeats`, `briefs`,
   `proposals`, `kv` (mode, emergency flag not needed — no executor; keep for
