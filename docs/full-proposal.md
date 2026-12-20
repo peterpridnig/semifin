@@ -21,15 +21,16 @@ broker. A kraken-style workspace, proposals-only.
    - [4.5 SCOUT — daily tech-sector candidates](#45-scout-llm--daily-tech-sector-candidates-max-1%C3%97day)
 5. [Supervisor model](#5-supervisor-model)
    - [5.1 Runtime-watchlist dynamics (hot add/remove)](#51-runtime-watchlist-dynamics-hot-addremove)
-6. [Watchlist](#6-watchlist)
-7. [Proposal model](#7-proposal-model)
-8. [Project structure](#8-project-structure)
-9. [Data & state](#9-data--state)
-10. [Security & capital-safety boundaries](#10-security--capital-safety-boundaries)
-11. [Implementation staging (S01–S15)](#11-implementation-staging-s01s15)
-12. [Milestones](#12-milestones)
-13. [Out of scope / deferred](#13-out-of-scope--deferred)
-14. [Resume-anywhere protocol](#14-resume-anywhere-protocol)
+6. [Model tiers & resource management](#6-model-tiers--resource-management)
+7. [Watchlist](#7-watchlist)
+8. [Proposal model](#8-proposal-model)
+9. [Project structure](#9-project-structure)
+10. [Data & state](#10-data--state)
+11. [Security & capital-safety boundaries](#11-security--capital-safety-boundaries)
+12. [Implementation staging (S01–S15)](#12-implementation-staging-s01s15)
+13. [Milestones](#13-milestones)
+14. [Out of scope / deferred](#14-out-of-scope--deferred)
+15. [Resume-anywhere protocol](#15-resume-anywhere-protocol)
 
 ---
 
@@ -161,14 +162,14 @@ files the user acts on (then §5.1 hot-add takes over).
 
 **Agent block legend (all blocks in one cycle)**
 
-| Block id | Type | Cadence | Timeout | Parallel group |
-|---|---|---|---|---|
-| `MARK-1..4` | LLM ×4, symbol-pinned | 30 min | 300 s | fan-out (concurrent) |
-| `NEWS` | LLM | 60 min | 300 s | fan-out (concurrent) |
-| `SECTOR` | LLM | 2 h | 300 s | fan-out (concurrent) |
-| `SCOUT` | LLM, daily candidate hunt | 24 h min gap | 600 s | standalone, off-cycle |
-| `PROPOSAL` | scripted + 1 LLM call | 60 min | 600 s | after merge barrier |
-| `SUPERVISOR` | deterministic py | loop tick | — | orchestrator, no LLM |
+| Block id | Type | Cadence | Timeout | Model tier | Parallel group |
+|---|---|---|---|---|---|
+| `MARK-1..4` | LLM ×4, symbol-pinned | 30 min | 300 s | B — `glm-5.3-flash:cloud` | fan-out (concurrent) |
+| `NEWS` | LLM | 60 min | 300 s | **A — `glm-5.3:cloud`** (strongest) | fan-out (concurrent) |
+| `SECTOR` | LLM | 2 h | 300 s | B — `glm-5.3-flash:cloud` | fan-out (concurrent) |
+| `SCOUT` | LLM, daily candidate hunt | 24 h min gap | 600 s | A — `glm-5.3:cloud` | standalone, off-cycle |
+| `PROPOSAL` | scripted + 1 LLM call | 60 min | 600 s | A — `glm-5.3:cloud` (synthesis only); deterministic floor without LLM | after merge barrier |
+| `SUPERVISOR` | deterministic py | loop tick | — | no LLM | orchestrator |
 
 The supervisor instantiates the market-analyst class once per watchlist
 entry (`len(watchlist.yaml)`) **at cycle time**, so adding or removing a
@@ -182,7 +183,7 @@ The proposal builder runs *after* the gather completes — sequential over the
 merged briefs, never concurrent with them. No agent ever awaits another
 except at this merge barrier.
 
-### 4.1 MARKET ANALYST (LLM, cloud `glm-5.3-flash:cloud`) — parallel, N instances
+### 4.1 MARKET ANALYST (LLM, tier B `glm-5.3-flash:cloud`) — parallel, N instances
 
 - **Job:** Maintain the live picture per symbol: trend, structure levels
   (support/resistance), momentum, volatility regime, volume anomalies, and
@@ -192,6 +193,7 @@ except at this merge barrier.
   300 s each; the whole fan-out is bounded by the slowest instance, not their
   sum. Instances are spawned/retired automatically as the user edits the
   watchlist (§5.1) — no restart, no code change.
+- **Model:** tier B — volume agent; see §6.2.
 - **Inputs (read-only tools):** `get_quote`, `get_history`, `get_fx_rate`,
   `list_watchlist` — watchlist-guarded (its instance is pinned to 1 symbol).
 - **Outputs:** `MarketBrief` JSON: regime tag (crisis/normal/calm), levels
@@ -200,6 +202,7 @@ except at this merge barrier.
 
 ### 4.2 NEWS ANALYST (LLM) — parallel with 4.1 and 4.3
 
+- **Model:** tier **A** (`glm-5.3:cloud`) — the strongest model; §6.1 rationale.
 - **Job:** Turn per-symbol and sector news into trade-relevant signals:
   earnings, guidance, M&A, supply-chain, regulation, analyst actions.
 - **Runs:** every 60 min, 300 s timeout, **concurrently** with market
@@ -213,6 +216,7 @@ except at this merge barrier.
 
 ### 4.3 SECTOR / MACRO ANALYST (LLM) — new vs. kraken, parallel with 4.1 and 4.2
 
+- **Model:** tier B like MARK (§6.2).
 - **Job:** Cross-cutting picture the per-symbol views can't see: SOX
   semiconductor index level, peer-moves correlation between the 4 stocks
   (e.g. "IFX and AMS diverge on the same headline — one is lagging"),
@@ -225,6 +229,9 @@ except at this merge barrier.
 
 ### 4.4 PROPOSAL BUILDER (deterministic py + final LLM synthesis call)
 
+- **Model:** tier **A** for the synthesis call only; scoring/levels stay
+  deterministic, and without any LLM budget a deterministic-floor proposal
+  is still emitted (§6.3).
 - **Job:** After the merge barrier: check brief freshness (market < 45 min,
   news < 90 min, sector < 150 min — stale ⇒ proposal for that symbol is
   skipped with a flag row); score per symbol = weighted bias combination
@@ -241,6 +248,8 @@ except at this merge barrier.
 
 ### 4.5 SCOUT (LLM) — daily tech-sector candidates (max 1×/day)
 
+- **Model:** tier **A** — broadest reasoning (screen → shortlist → bear
+  case), trivial cost at daily cadence (§6.2).
 - **Job:** Look **beyond the watchlist** for tech/semiconductor stocks worth
   portfolio consideration; deliver them as candidate briefs, never as
   watchlist edits. The user alone decides whether a candidate enters the
@@ -356,7 +365,66 @@ Rules:
   flagged in its first brief until the user adds an FX pair mapping.
 
 
-## 6. Watchlist
+## 6. Model tiers & resource management
+
+Token budget is limited (cloud-model billing), so models are assigned by
+**task difficulty, not uniformly** — and every agent degrades gracefully.
+
+### 6.1 Why NEWS is the most important agent
+
+Ranked judgment (drives the tiering below):
+
+1. **`NEWS` — highest leverage.** Only agent consuming *unstructured,
+   injection-prone* text; must extract direction + confidence + affected
+   symbols from noisy RSS, resist prompt-injection headlines (its rejects go
+   to the dead-letter table — this was a designed attack surface in kraken
+   too), and its bias enters **every symbol's score** (w=0.3). One bad
+   extraction propagates to 4 proposals; one good catch (guidance cut,
+   export-control headline) is the earliest signal the MARK agents can
+   never see. It also cannot be "made deterministic later" — everything else
+   has a scripted floor.
+2. **`PROPOSAL` synthesis — second.** The text the user actually reads/trades
+   on. But it is *bounded*: levels come from briefs and are post-validated,
+   scoring is deterministic — so the strong model is a quality multiplier,
+   not a correctness dependency (it can be skipped entirely → deterministic
+   floor proposal).
+3. **`SCOUT` — third.** Low cadence (1×/day) but the *broadest* reasoning
+   task (screen → shortlist → bear-case); a weak model hallucinates
+   candidates or misses the bear case. Daily cadence makes its cost trivial.
+4. **`MARK-n` / `SECTOR` — tier B.** Predominantly tool-calling over
+   structured numbers (quotes, candles, FX), computing levels/bias in a
+   rigid schema. Cheap flash models do this reliably; volume (4×/30 min)
+   is exactly where expensive models would burn the budget for little gain.
+
+### 6.2 Model assignment (Ollama cloud)
+
+| Tier | Model | Agents | Rationale |
+|---|---|---|---|
+| **A (strong)** | `glm-5.3:cloud` | `NEWS`, `SCOUT`, `PROPOSAL` (synthesis only) | nuance extraction, injection resistance, narrative + bear-case quality |
+| **B (flash)** | `glm-5.3-flash:cloud` | `MARK-1..4` (×4), `SECTOR` | structured tool loops + numeric schema filling at high volume |
+| — | no LLM | `SUPERVISOR`, proposal scoring/freshness/level-derivation | deterministic Python |
+
+Per-agent models are set in `watchlist.yaml` (`models:` section) and can be
+overridden per run (`--model`). The tier plan is a starting recommendation;
+the user adjusts when ollama.com billing/pricing changes.
+
+**Upgrade path if budget allows:** NEWS benefits more from a stronger model
+than PROPOSAL does (extraction < generation for LLM sensitivity), so a
+future even-stronger model goes to NEWS *first*.
+
+### 6.3 Token/resource management
+
+| Mechanism | Rule |
+|---|---|
+| **llm_calls.jsonl budget** | every call logged (model, in/out chars, latency); `kv` counters enforce `max_llm_calls_per_hour` (kv-config, default ~40 ≈ 4 agents × normal cadence + headroom) |
+| **Spend downgrade ladder** | budget hit → next cycles drop to MARK-only (tier B) → still over → NEWS skipped → only proposal-from-briefs (deterministic). SECTOR/SCOUT already low-cadence are cut first |
+| **Cheapest-hour scheduling** | proposal synthesis reuses the *same cycle's* briefs — no extra context refetch; NEWS context window trimmed to deduped headlines only (no full feeds) |
+| **Deterministic floors** | proposal builder always emits score+levels without LLM; the synthesis call only upgrades narrative. A cycle with zero LLM budget still produces data-backed proposals |
+| **Caching** | tool results memoized per symbol for 5 min (MARK-n re-reads within one cycle share quotes); identical NEWS dedupe means repeated headlines cost 0 tokens |
+| **Manual overrides** | `supervisor pause` = no LLM spend at all; `run-once <agent>` single shots; per-agent `enabled:` flag in watchlist.yaml (e.g. disable SECTOR on tight weeks) |
+| **Flash-first rule** | any *new* agent type starts on tier B and is promoted to A only after a month of clearly LLM-bound failures |
+
+## 7. Watchlist
 
 User-provided; source of truth `config/watchlist.yaml`.
 
@@ -375,7 +443,7 @@ configured in `watchlist.yaml`, never hardcoded.
 supervisor runs); the system adapts next cycle without restart — mechanics
 and safety rules in §5.1.
 
-## 7. Proposal model
+## 8. Proposal model
 
 `Proposal` fields: `symbol, action (BUY/SELL/HOLD/WATCH), entry_zone, stop,
 target(s), horizon, size_hint (% of user capital — if enabled), confidence,
@@ -386,7 +454,7 @@ manual status updates feed the weekly review. Every proposal carries the
 **not-executed / not financial advice** disclaimer verbatim (wording in
 §10).
 
-## 8. Project structure
+## 9. Project structure
 
 ```
 ~/ai/semifin/
@@ -431,7 +499,7 @@ manual status updates feed the weekly review. Every proposal carries the
 └── logs/                      # gitignored: tool_calls.jsonl, llm_calls.jsonl
 ```
 
-## 9. Data & state
+## 10. Data & state
 
 | Store | Content | Writer |
 |---|---|---|
@@ -448,7 +516,7 @@ manual status updates feed the weekly review. Every proposal carries the
 | `logs/llm_calls.jsonl` | every LLM call (model, prompt chars, latency) | base agent |
 | `logs/tool_calls.jsonl` | every tool call (args, duration, result summary; secrets excluded) | tool layer |
 
-## 10. Security & capital-safety boundaries
+## 11. Security & capital-safety boundaries
 
 Enforced in Python, invisible to the LLM:
 
@@ -469,7 +537,7 @@ Enforced in Python, invisible to the LLM:
 - Every proposal file ends with the verbatim disclaimer:
   *Proposal only — not executed by the system. Not financial advice.*
 
-## 11. Implementation staging (S01–S15)
+## 12. Implementation staging (S01–S15)
 
 Status key: ☐ open · ◐ in progress · ☑ done · ⊘ skipped. Each step ends
 green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
@@ -491,6 +559,11 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
 - ☐ **[S04] `src/candles.py`** (~3h) — yfinance ingest for all watchlist
   symbols (1d/1h), idempotent upsert by timestamp, gap report.
   *Done:* re-run adds 0 duplicates.
+- ☐ **[S04b] Model-tier config + spend budget plumbing** (~2h) —
+  `models:` section in `watchlist.yaml` (tier A/B per agent, §6.2),
+  `kv` counters `llm_calls_used_hour`, `max_llm_calls_per_hour`,
+  `llm_calls.jsonl` writer in base agent; downgrade-ladder helper.
+  *Done:* counter/budget unit tests; ladder states unit-tested (fake clocks).
 
 ### Stage B — Analysts & tools (parallel fan-out core)
 
@@ -522,7 +595,8 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
   synthesis with levels-validated-against-briefs, `scripts/propose.py`
   on-demand runner → `results/proposals/YYYY-MM-DD-<symbol>.md` + DB rows +
   disclaimer. *Done:* fake-brief end-to-end → exactly one proposal file per
-  non-HOLD symbol; stale-brief skip; HOLD-only cycle emits one-liner only.
+  non-HOLD symbol; stale-brief skip; HOLD-only cycle emits one-liner only;
+  budget-exhausted cycle still emits deterministic-floor proposals.
 - ☐ **[S10] `scripts/agent.py` CLI** (~3h) — one-shot + `--loop` chat over
   the registered read-only tools; refuses anything order-like with a clear
   message. *Done:* refusal + normal tool flows verified.
@@ -577,7 +651,7 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
 - ☐ **[S15] Stock backtester** (~4h) — long-only, daily data, fee/slippage
   model for the watchlist; feeds proposal quality review, not automation.
 
-## 12. Milestones
+## 13. Milestones
 
 - **M1** = Stage A done (S01–S04) — data + config foundation
 - **M2** = Stage B done (S05–S08b) — parallel briefs for all four stocks
@@ -587,7 +661,7 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
   add/remove of stocks without restart**, proposal tracking
 - **M5** (optional) = S14–S15 — position-aware proposals + backtester
 
-## 13. Out of scope / deferred
+## 14. Out of scope / deferred
 
 Order execution, broker API keys/connectivity, approval tokens, paper
 executor fills, auto-dispatch to OpenPaw, live-trading gate (S16 of kraken),
@@ -597,7 +671,7 @@ the number of parallel market instances is soft-capped by the LLM spend
 budget and the yfinance rate budget — a very large watchlist degrades
 cadence, it never breaks the loop.
 
-## 14. Resume-anywhere protocol
+## 15. Resume-anywhere protocol
 
 1. `pytest` + `ruff check .` green before starting a step.
 2. First ☐ step → read its *Done* lines → work only within that step's files.
