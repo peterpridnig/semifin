@@ -18,6 +18,7 @@ broker. A kraken-style workspace, proposals-only.
 2. [Differences from `~/ai/kraken` (user decisions)](#2-differences-from-aikraken-user-decisions)
 3. [Architecture overview](#3-architecture-overview)
 4. [Agent roster (parallel blocks)](#4-agent-roster-parallel-blocks)
+   - [4.5 SCOUT — daily tech-sector candidates](#45-scout-llm--daily-tech-sector-candidates-max-1%C3%97day)
 5. [Supervisor model](#5-supervisor-model)
    - [5.1 Runtime-watchlist dynamics (hot add/remove)](#51-runtime-watchlist-dynamics-hot-addremove)
 6. [Watchlist](#6-watchlist)
@@ -87,7 +88,10 @@ in `results/proposals/`, or forwards one manually via `openpaw_send.py --file`.
 
 Four research-side agent types plus one human control point. Data flows
 top-down (research → merge → proposal) and bottom-up (proposal status →
-weekly review).
+weekly review). A **fifth agent, `SCOUT` (§4.5)**, runs outside the hourly
+cycle: at most once per day it hunts the tech sector for *new* stock
+candidates; it never edits the watchlist itself — it produces candidate
+files the user acts on (then §5.1 hot-add takes over).
 
 ```
                         ┌─────────────────────┐
@@ -162,6 +166,7 @@ weekly review).
 | `MARK-1..4` | LLM ×4, symbol-pinned | 30 min | 300 s | fan-out (concurrent) |
 | `NEWS` | LLM | 60 min | 300 s | fan-out (concurrent) |
 | `SECTOR` | LLM | 2 h | 300 s | fan-out (concurrent) |
+| `SCOUT` | LLM, daily candidate hunt | 24 h min gap | 600 s | standalone, off-cycle |
 | `PROPOSAL` | scripted + 1 LLM call | 60 min | 600 s | after merge barrier |
 | `SUPERVISOR` | deterministic py | loop tick | — | orchestrator, no LLM |
 
@@ -234,20 +239,61 @@ except at this merge barrier.
 - **No** stop-out monitoring (no position), **no** fill simulation, **no**
   order ticket generation — everything past proposal is the user's.
 
+### 4.5 SCOUT (LLM) — daily tech-sector candidates (max 1×/day)
+
+- **Job:** Look **beyond the watchlist** for tech/semiconductor stocks worth
+  portfolio consideration; deliver them as candidate briefs, never as
+  watchlist edits. The user alone decides whether a candidate enters the
+  universe (then §5.1 hot-add spawns its MARK agent automatically).
+- **Runs:** at most once per day (min gap 24 h enforced in `kv`
+  `scout_last_run`; `run-once scout` is also throttled — a second call the
+  same day is a no-op unless `--force`). 600 s timeout. Deliberately **not**
+  part of the hourly fan-out wave; runs standalone, off-cycle.
+- **Inputs (same read-only tool whitelist, one extension):**
+  sector news feeds + `news_client` for market-wide headlines; `get_history`
+  and `list_watchlist` for **universe context** (what is already tracked —
+  explicitly exempted from the symbol guard, read-only);
+  **`screen_candidates()`** — the one new tool (S06b): pulls an *external*
+  universe (e.g. `^SOX`/`SMH` constituents, NASDAQ-100, DAX/MDAX tech names)
+  via yfinance with hard per-run limits (≤ 3 pages, ≤ 100 symbols/screen,
+  ~1 req/s), filtered to tech/semi GICS-ish keywords; plus sector-analyst
+  history for relative comparison.
+- **Method:** shortlist ≤ 5 candidates per run — momentum (e.g. price vs
+  50/200-day mean), relative strength vs `^SOX`, news catalysts (guidance,
+  design wins, M&A chatter) with URLs, liquidity sanity (avg volume),
+  then a deliberate-contrast pass ("what is the bear case / why is it
+  cheap?") before a candidate is kept.
+- **Outputs:** `CandidateBrief` JSON per shortlisted stock: symbol,
+  company, exchange/currency, momentum/news score, **1-line
+  investment-idea + bear-case**, source URLs, suggested yfinance ticker to
+  validate. Schema-validated like all LLM output. Rendered to
+  `results/candidates/YYYY-MM-DD-scout.md` (one file per run, max 5
+  entries) + `candidates` DB rows with status
+  (`new → user-rejected | watchlist-added (§5.1 hook) | re-examine`).
+  The **watchlist guard itself is untouched** — candidates are data, not
+  config; a candidate's ticker only enters the live tool-guard after the
+  user edits `watchlist.yaml` and the S01 validation gate accepts it.
+- **Safety note:** scout output is explicitly the *least* actionable class
+  in this workspace: it recommends *research*, never purchase; its files
+  carry the standard disclaimer plus a "candidate — not on watchlist,
+  not analyzed at proposal depth" banner.
+
 ## 5. Supervisor model
 
 Kraken S11 pattern, minus dispatch:
 
 ```
 AGENT_TIMEOUTS: market-<symbol> 300 s ×4 (parallel), news 300 s,
-                sector 300 s, proposal 600 s
-INTERVALS:      market 1800 s, news 3600 s, sector 7200 s, proposal 3600 s
+                sector 300 s, proposal 600 s, scout 600 s (daily)
+INTERVALS:      market 1800 s, news 3600 s, sector 7200 s, proposal 3600 s,
+                scout 86400 s (24 h min gap, enforced via kv scout_last_run)
 ```
 
 - `asyncio` loop, timer table pure-math (kraken `TimerTable` reused),
   heartbeat + 2-miss freeze per agent, `run` (tmux) / `run-once <agent>` /
   `status` CLI, `pause`/`resume` in `kv` (replaces kraken's EMERGENCY_STOP —
-  nothing executes, so the stop switch is only about LLM spend).
+  nothing executes, so the stop switch is only about LLM spend; scout's
+  daily cap is respected even under `run-once`, see §4.5).
 - **LLM spend budget:** max LLM calls per hour tracked in `kv`; hitting the
   budget downgrades the next cycles to market-only. (New — kraken had none,
   because cloud-model cost wasn't metered there.)
@@ -355,8 +401,8 @@ manual status updates feed the weekly review. Every proposal carries the
 │   ├── openpaw-chat.md        # client protocol doc (adapted from kraken)
 │   └── research.md            # per-stock/sector research notes
 ├── src/
-│   ├── db.py                  # SQLite: heartbeats, briefs, proposals, kv, holdings
-│   ├── schemas.py             # MarketBrief, NewsBrief, SectorBrief, Proposal
+│   ├── db.py                  # SQLite: heartbeats, briefs, proposals, candidates, kv, holdings
+│   ├── schemas.py             # MarketBrief, NewsBrief, SectorBrief, Proposal, CandidateBrief
 │   ├── candles.py             # yfinance price store (SQLite, idempotent upserts)
 │   ├── decision.py            # deterministic scoring + proposal assembly
 │   ├── supervisor.py          # parallel fan-out loop; run-once default; NO dispatch
@@ -365,7 +411,8 @@ manual status updates feed the weekly review. Every proposal carries the
 │       ├── base.py
 │       ├── market_analyst.py  # symbol-pinned class; supervisor instantiates N
 │       ├── news_analyst.py
-│       └── sector_analyst.py
+│       ├── sector_analyst.py
+│       └── scout.py           # daily candidate hunt (max 1×/day, kv-throttled)
 ├── scripts/
 │   ├── agent.py               # one-shot / chat CLI over the registered tools
 │   ├── propose.py             # on-demand proposal for one or all watchlist stocks
@@ -375,6 +422,7 @@ manual status updates feed the weekly review. Every proposal carries the
 │   ├── SKILL.md               # Copilot skill wrapper (read-only tool layer)
 │   ├── market_client.py       # quotes/OHLCV/FX, watchlist-guarded
 │   ├── news_client.py         # RSS fetch + dedupe + URL requirement
+│   ├── screener.py            # (S10b) external-universe screen_candidates()
 │   ├── config.py              # loads watchlist.yaml + settings
 │   └── risk_perspective.py    # stop/target sanity checks for proposals only
 ├── tests/                     # pytest, one file per module (kraken style)
@@ -392,9 +440,11 @@ manual status updates feed the weekly review. Every proposal carries the
 | `data/state.db` `heartbeats`, `kv` | per-agent health, mode/pause/budget | supervisor |
 | `data/state.db` `dead_letter` | schema-rejected LLM outputs (incl. injection strings) | base agent |
 | `data/state.db` `holdings` | (S14) user-recorded broker trades | user |
+| `data/state.db` `candidates` | Scout candidate rows + status (`new/user-rejected/watchlist-added/re-examine`) | scout / user |
 | `data/candles/` | per-symbol SQLite OHLCV (1h/1d), idempotent upsert by timestamp | market analyst run |
 | `results/briefs/` | latest rendered brief texts per agent; HOLD-only cycle notes | supervisor / builder |
 | `results/proposals/` | human-readable proposal MDs (`YYYY-MM-DD-<symbol>.md`) | proposal builder |
+| `results/candidates/` | daily scout candidate files (`YYYY-MM-DD-scout.md`) | scout |
 | `logs/llm_calls.jsonl` | every LLM call (model, prompt chars, latency) | base agent |
 | `logs/tool_calls.jsonl` | every tool call (args, duration, result summary; secrets excluded) | tool layer |
 
@@ -482,6 +532,23 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
   supervisor has no knowledge of them. *Done:* one-shot send reaches the bot
   over the tunnel (when the user starts one).
 
+### Stage C+ — Scout (daily candidate hunt)
+
+- ☐ **[S10b] `screen_candidates()` tool** (~3h) — external-universe screener
+  (constituent lists + yfinance filter, GICS-ish tech/semi keywords), hard
+  per-run limits (≤ 3 pages, ≤ 100 symbols, ~1 req/s), explicit exemption
+  from the symbol guard for read-only universe context only.
+  *Done:* fixture run returns a filtered symbol list within limits; guard
+  exemption cannot leak into market/news tools.
+- ☐ **[S10c] Scout agent + CandidateBrief schema + renderer** (~4h) —
+  §4.5: daily-capped agent (`kv scout_last_run`, 24 h min gap, `--force`
+  escape), ≤ 5 shortlist with momentum/relative-strength/news/liquidity
+  scoring + bear-case pass, `results/candidates/YYYY-MM-DD-scout.md`,
+  `candidates` DB table with status lifecycle; proposal builder ignores
+  candidates (no watchlist symbol ⇒ no proposal until §5.1 hot-add).
+  *Done:* fixture candidate run → ≤ 5 validated rows + one file; second
+  same-day run is a no-op; status transitions persist.
+
 ### Stage D — Orchestration (lighter than kraken)
 
 - ☐ **[S12] Supervisor core** (~4h) — asyncio loop + parallel fan-out
@@ -514,7 +581,8 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
 
 - **M1** = Stage A done (S01–S04) — data + config foundation
 - **M2** = Stage B done (S05–S08b) — parallel briefs for all four stocks
-- **M3** = Stage C done (S09–S11) — **first proposal files + manual OpenPaw send**
+- **M3** = Stage C done (S09–S11, S10b/S10c scout) — **first proposal files,
+  daily candidate files + manual OpenPaw send**
 - **M4** = Stage D done (S12–S13) — scheduled parallel runs, **hot
   add/remove of stocks without restart**, proposal tracking
 - **M5** (optional) = S14–S15 — position-aware proposals + backtester
