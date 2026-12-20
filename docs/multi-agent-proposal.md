@@ -29,30 +29,58 @@ holdings data of ours at a broker).
 ```
                         ┌─────────────────────┐
                         │      SUPERVISOR      │
-                        │  (deterministic py)  │
-                        │  timers · heartbeats │
-                        │  freeze · run-once   │
+                        │      asyncio loop    │
+                        │  timers·heartbeats·  │
+                        │  freeze·spend budget │
                         └──────┬──────────────┘
                                │ schedules / fans out (PARALLEL)
-              ┌────────────────┼────────────────┐
-              ▼                ▼                ▼
-      ┌───────────────┐ ┌───────────┐ ┌─────────────┐
-      │ MARKET        │ │ NEWS      │ │ SECTOR      │
-      │ ANALYST (LLM) │ │ ANALYST   │ │ ANALYST     │
-      │ per-symbol,   │ │ (LLM)     │ │ (LLM)       │
-      │ fanned out    │ │ RSS+URLs  │ │ macro + FX  │
-      └───────┬───────┘ └─────┬─────┘ └──────┬──────┘
-              │ MarketBriefs  │ NewsBrief    │ SectorBrief
-              └───────────────┴───────────────┘
-                               │ structured briefs (pydantic) → SQLite
-                               ▼
+          ╔════════════════════╪══════════════════════════════╗
+          ║  PARALLEL ANALYST FAN-OUT (asyncio.gather, concurrent) ║
+          ╠════════════════════════════════════════════════════════╣
+          ║                                                        ║
+          ║  ┌─────────────────┐  ┌─────────────────┐              ║
+          ║  │ MARKET ANALYST  │  │ MARKET ANALYST  │              ║
+          ║  │ instance MARK-1 │  │ instance MARK-2 │              ║
+          ║  │ PINNED: IFX.DE  │  │ PINNED: MXL     │  RUNNING     ║
+          ║  │ 30 min · 300 s  │  │ 30 min · 300 s  │  CONCURRENT  ║
+          ║  └────────┬────────┘  └────────┬────────┘              ║
+          ║           │ MarketBrief        │ MarketBrief           ║
+          ║  ┌─────────────────┐  ┌─────────────────┐              ║
+          ║  │ MARKET ANALYST  │  │ MARKET ANALYST  │              ║
+          ║  │ instance MARK-3 │  │ instance MARK-4 │              ║
+          ║  │ PINNED: ams-    │  │ PINNED: INTC    │              ║
+          ║  │ OSRAM (SW/DE)   │  │                 │              ║
+          ║  │ 30 min · 300 s  │  │ 30 min · 300 s  │              ║
+          ║  └────────┬────────┘  └────────┬────────┘              ║
+          ║           │ MarketBrief        │ MarketBrief           ║
+          ║  ┌─────────────────┐  ┌─────────────────┐              ║
+          ║  │ NEWS ANALYST    │  │ SECTOR ANALYST  │              ║
+          ║  │ NEWS    (LLM)   │  │ SECTOR  (LLM)   │              ║
+          ║  │ RSS·URLs, all   │  │ ^SOX·SMH·FX·    │              ║
+          ║  │ 4 symbols       │  │ peer correlation│              ║
+          ║  │ 60 min · 300 s  │  │ 2 h · 300 s     │              ║
+          ║  └────────┬────────┘  └────────┬────────┘              ║
+          ╚═══════════╪════════════════════╪═══════════════════════╝
+                      │ NewsBrief          │ SectorBrief
+                      └───────────┬────────┘
+                                  │  ALL briefs (7 per full cycle) →
+                                  │  SQLite briefs + results/briefs/
+                                  ▼
+                  ┌───────────────────────────────┐
+                  │        MERGE BARRIER          │
+                  │  gather() returns; briefs     │
+                  │  freshness-gated:             │
+                  │   market<45m news<90m sect<150m│
+                  └───────────────┬───────────────┘
+                                  ▼
                      ┌──────────────────┐
                      │ PROPOSAL BUILDER │
                      │ (deterministic py │
                      │ + 1 LLM synthesis │
                      │ call, optional)   │
-                     │ merge briefs →    │
+                     │ w=0.5/0.3/0.2 →   │
                      │ Proposal JSON+MD  │
+                     │ levels from briefs│
                      └────────┬─────────┘
                               │ results/proposals/*.md
                               ▼
@@ -63,6 +91,20 @@ holdings data of ours at a broker).
                      │  marks status     │
                      └──────────────────┘
 ```
+
+**Agent block legend (all blocks in one cycle)**
+
+| Block id | Type | Cadence | Timeout | Parallel group |
+|---|---|---|---|---|
+| `MARK-1..4` | LLM ×4, symbol-pinned | 30 min | 300 s | fan-out (concurrent) |
+| `NEWS` | LLM | 60 min | 300 s | fan-out (concurrent) |
+| `SECTOR` | LLM | 2 h | 300 s | fan-out (concurrent) |
+| `PROPOSAL` | scripted + 1 LLM call | 60 min | 600 s | after merge barrier |
+| `SUPERVISOR` | deterministic py | loop tick | — | orchestrator, no LLM |
+
+The supervisor instantiates the market-analyst class once per watchlist
+entry (`len(watchlist.yaml)`), so adding a 5th stock automatically adds a
+`MARK-5` block next cycle — the roster follows the config.
 
 Parallelism model (kraken S12 pattern): the supervisor fans out analyst
 agents concurrently (`asyncio.gather` with per-agent `wait_for` timeouts);
