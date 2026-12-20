@@ -1,7 +1,7 @@
-# Fintech Tech-Stock Proposal System — Full Proposal
+# SemiFin — Semiconductor-Centered Financial Proposal System — Full Proposal
 
 *2026-12-20 · Status: PLAN ONLY — no live data pipelines, no orders, no code built yet.*
-*Workspace: `~/ai/fintech` · Scope: Infineon (`IFX.DE`), MaxLinear (`MXL`),
+*Workspace: `~/ai/semifin` · Scope: Infineon (`IFX.DE`), MaxLinear (`MXL`),
 ams-OSRAM (`AMS.SW`/`AMS.DE` — S01 verifies), Intel (`INTC`) · EUR/USD context via `EURUSD=X`*
 *This document merges the former `implementation-plan.md` and
 `multi-agent-proposal.md` into one complete proposal.*
@@ -46,7 +46,7 @@ A continuously-running, multi-agent system that:
    `acted|dismissed|superseded`.
 
 Design follows the kraken workspace's multi-agent pattern
-(`~/ai/kraken/docs/multi-agent-trading-proposal.md`) with fintech scope
+(`~/ai/kraken/docs/multi-agent-trading-proposal.md`) with semifin scope
 guards: **no broker API, no order tools, no approval tokens, no dispatch
 automation** — agents *recommend*, the *human trades*. The OpenPaw clients
 (`openpaw_chat.py`, `openpaw_send.py`) exist for manual forwarding only and
@@ -54,7 +54,7 @@ are invisible to the supervisor.
 
 ## 2. Differences from `~/ai/kraken` (user decisions)
 
-| Kraken | Fintech |
+| Kraken | SemiFin |
 |---|---|
 | Dispatch agent forwards briefs hourly to OpenPaw | **No dispatch automation.** Briefs/proposals land in `results/`; the OpenPaw **clients stay** for manual sends only |
 | Read-only account tools + paper executor + approvals + live-trading stage | **No trading features of any kind.** System proposes (action, levels, rationale); user trades himself; proposal status updated manually |
@@ -389,7 +389,7 @@ manual status updates feed the weekly review. Every proposal carries the
 ## 8. Project structure
 
 ```
-~/ai/fintech/
+~/ai/semifin/
 ├── AGENTS.md                  # updated: proposals-only mandate + watchlist
 ├── README.md                  # updated to match
 ├── tasks.md                   # step tracker
@@ -418,7 +418,7 @@ manual status updates feed the weekly review. Every proposal carries the
 │   ├── propose.py             # on-demand proposal for one or all watchlist stocks
 │   ├── openpaw_chat.py        # kept from kraken (manual interactive use)
 │   └── openpaw_send.py        # kept from kraken (manual one-shot send)
-├── skills/fintech/
+├── skills/semifin/
 │   ├── SKILL.md               # Copilot skill wrapper (read-only tool layer)
 │   ├── market_client.py       # quotes/OHLCV/FX, watchlist-guarded
 │   ├── news_client.py         # RSS fetch + dedupe + URL requirement
@@ -477,7 +477,7 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
 ### Stage A — Foundations (no behaviour to break; prerequisites for everything)
 
 - ☐ **[S01] Watchlist config + loader** (~2h) — `config/watchlist.yaml`
-  (symbols, feeds, capital settings) + `skills/fintech/config.py` loader with
+  (symbols, feeds, capital settings) + `skills/semifin/config.py` loader with
   symbol validation. ams-OSRAM confirmed (user, 2026-12-20): verify `AMS.SW`
   vs `AMS.DE` price-data quality and pick the better feed.
   *Done:* unknown symbols rejected; 4 stocks load.
@@ -494,12 +494,12 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
 
 ### Stage B — Analysts & tools (parallel fan-out core)
 
-- ☐ **[S05] `skills/fintech/market_client.py`** (~3h) — tools:
+- ☐ **[S05] `skills/semifin/market_client.py`** (~3h) — tools:
   `list_watchlist`, `get_quote(symbol)`, `get_history(symbol, timeframe,
   limit ≤ 720)`, `get_fx_rate(EURUSD)`, `get_profile(symbol)`.
   Watchlist-restricted, audit log to `logs/tool_calls.jsonl`, decimals for
   money math. *Done:* "compare IFX.DE vs INTC month-over-month" works.
-- ☐ **[S06] `skills/fintech/news_client.py`** (~3h) — RSS set per symbol
+- ☐ **[S06] `skills/semifin/news_client.py`** (~3h) — RSS set per symbol
   (Yahoo per-ticker news, company IR feeds, Google News RSS query, 1–2
   semis/tech sector feeds) + dedupe against last 200 items; every claim with
   URL; feeds configurable in `watchlist.yaml`.

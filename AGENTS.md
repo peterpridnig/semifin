@@ -1,8 +1,9 @@
-# Fintech Trading — AI Workspace
+# SemiFin — AI Workspace
 
-Workspace for researching and automating trading on **broader markets and
-brokers beyond Kraken** (equities, ETFs, futures, FX, multi-asset platforms)
-with AI assistance.
+Workspace for researching and automating trading with a
+**semiconductor-centered focus** (tech stocks: Infineon, MaxLinear,
+ams-OSRAM, Intel as the initial watchlist) with AI assistance.
+Name: **SemiFin** = *semiconductor centered financials*.
 
 ## Purpose
 - Research brokers, markets, fees, and API capabilities beyond Kraken

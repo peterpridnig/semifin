@@ -1,7 +1,7 @@
-# Fintech Trading — AI Workspace
+# SemiFin — AI Workspace
 
-Researching and automating trading on broader markets and brokers beyond
-Kraken. AI-facing rules live in [AGENTS.md](AGENTS.md) — read it first.
+Semiconductor-centered financial research and **proposal-only** trading
+support (the user trades himself). See `docs/full-proposal.md`. AI-facing rules live in [AGENTS.md](AGENTS.md) — read it first.
 
 ## Quick start
 ```bash
