@@ -9,7 +9,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 
 | Step | Description | Status | Lane / agent | Commit |
 |---|---|---|---|---|
-| S01 | Watchlist config + loader | ◐ | lane/config | — |
+| S01 | Watchlist config + loader | ☐ | lane/config | — |
 | S02 | `src/db.py` SQLite tables | ☐ | lane/db | — |
 | S03 | `src/schemas.py` pydantic | ☐ | lane/schema | — |
 | S04 | `src/candles.py` ingest | ☐ | master (serial) | — |
@@ -35,3 +35,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 ## Log
 
 - 2026-12-22 — board created; Stage A wave opened (S01/S02/S03 lanes).
+- 2026-12-22 — Stage A wave 1 cancelled (agents produced no output; venv
+  was broken at dispatch). State reset to board-start: worktrees removed,
+  lane branches deleted (local + origin). Ready for relaunch with
+  reasoning-effort-high implementer briefs.
