@@ -33,3 +33,17 @@ invoked **by the integrator** as subagent tasks, not run directly.
 - Gate before review: `pytest` + `ruff check .` green before a step is
   reviewed or marked ☑.
 - Money math in `decimal`; rate limits annotated per documented endpoint.
+
+## Lifecycle after the build (M1–M5 complete)
+
+The workforce is build scaffolding; once `docs/full-proposal.md` §12 is fully
+☑, it does not stay as-is — roles retire according to their purpose:
+
+| Agent | After the build | Why |
+|---|---|---|
+| `implementer`, `tester` | **retire** (delete) at M5 | multi-lane parallel build mechanics don't apply to serial maintenance |
+| `reviewer`, `security-reviewer` | **kept** (always active) | any future patch touching `src/risk.py`, guards, S15 backtester or §5.2 push needs the capital-safety gate forever |
+| `integrator` | **kept**, demoted to maintainer | sequencing small fixes; lanes collapse to 1 per workforce-plan §8 |
+
+This section flips the repo into maintenance mode — delete the two builder
+rows in one final commit when M5 lands (or earlier per user decision).
