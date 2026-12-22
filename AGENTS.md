@@ -1,9 +1,10 @@
 # SemiFin — AI Workspace
 
 Workspace for researching and automating trading with a
-**semiconductor-centered focus** (tech stocks: Infineon, MaxLinear,
-ams-OSRAM, Intel as the initial watchlist) with AI assistance.
-Name: **SemiFin** = *semiconductor centered financials*.
+**sector-centered focus** (default sector: **semiconductors** — tech
+stocks: Infineon, MaxLinear, ams-OSRAM, Intel as the initial watchlist;
+any other sector is a config change, not a code change) with AI assistance.
+Name: **SemiFin** = *sector centered financials*.
 
 ## Purpose
 - Research brokers, markets, fees, and API capabilities beyond Kraken

@@ -1,7 +1,9 @@
 # SemiFin — AI Workspace
 
-Semiconductor-centered financial research and **proposal-only** trading
-support (the user trades himself). See `docs/full-proposal.md`. AI-facing rules live in [AGENTS.md](AGENTS.md) — read it first.
+Sector-centered financial research and **proposal-only** trading
+support (the user trades himself). "The sector" is a config knob — the
+shipped default is **semiconductors**; see `docs/full-proposal.md` (§7.1).
+AI-facing rules live in [AGENTS.md](AGENTS.md) — read it first.
 
 ## Quick start
 ```bash
