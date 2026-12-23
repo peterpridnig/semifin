@@ -13,11 +13,11 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S02 | `src/db.py` SQLite tables | gate✓+review✓ (fixes merged b21da2e) | lane/db · W1 · ☑ | 50725fc / 705faac |
 | S03 | `src/schemas.py` pydantic | gate✓+security✓ (fixes merged 2720aa5) | lane/schema · W1 · ☑ | 5a168ba / 43f102e |
 | S04 | `src/candles.py` ingest | gate✓+review✓ (fixes e6b6b01, live re-check clean) | master (serial) · ☑ | 20b3781 / e6b6b01 |
-| S04b | Model tiers + spend budget plumbing | ◐ | master (serial) · integrator | — |
-| S05 | `market_client.py` tools | ☐ | lane/tools | — |
-| S06 | `news_client.py` tools | ☐ | lane/tools | — |
+| S04b | Model tiers + spend budget plumbing | ☑ | master (serial) · integrator · ☑ | c5c53eb |
+| S05 | `market_client.py` tools | ◐ | lane/client-mkt | — |
+| S06 | `news_client.py` tools | ◐ | lane/client-news | — |
 | S07 | Market-analyst fleet + base agent | ☐ | lane/agents | — |
-| S08c | Depot + risk modules | ☐ | lane/depot | — |
+| S08c | Depot + risk modules | ◐ | lane/depot-risk | — |
 | S08 | News analyst agent | ☐ | lane/agents | — |
 | S08d | `depot_client.py` read-only context | ☐ | lane/agents | — |
 | S08b | Sector analyst agent | ☐ | lane/agents | — |
@@ -41,3 +41,4 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 - 2026-12-23 — S04b done (budget plumbing, 12 tests, gate 197 green);
   **M1 Stage A complete** (S01–S04b all ☑); pushed 862b6a2..c5c53eb to
   origin/master. Token meter last reading 32.2% weekly (18:31).
+- 2026-12-23 — M2 opened: wave B1 lanes client-mkt (S05), client-news (S06), depot-risk (S08c) dispatched; deps pytest-asyncio+feedparser installed.
