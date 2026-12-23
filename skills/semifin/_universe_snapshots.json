@@ -1,0 +1,24 @@
+{
+  "# meta": "Best-effort universe snapshots backing skills/semifin/screener.py (S10b).",
+  "# usage": "Embedded constants in screener.py are authoritative for tests; this file mirrors them for user edits (comment 'snapshot 2026-12, user-editable'). Never fetched at runtime.",
+  "# note": "Pre-IPO / private tickers and unresolvable placeholders are excluded.",
+  "SOXX_TOP_SEMIS": [
+    "NVDA", "AVGO", "AMD", "TXN", "QCOM", "INTC", "AMAT", "MU", "ADI", "KLAC",
+    "LRCX", "MCHP", "MPWR", "MRVL", "ON", "NXPI", "SWKS", "TER", "GFS", "CDNS",
+    "SNPS", "COHR", "FSLR"
+  ],
+  "NASDAQ_100": [
+    "AAPL", "ABNB", "ADBE", "ADI", "ADP", "ADSK", "AEP", "ALAB", "AMAT", "AMD",
+    "AMGN", "AMZN", "APP", "ARM", "ASML", "AVGO", "AXON", "BKNG", "BKR", "CCEP",
+    "CDNS", "CEG", "CMCSA", "COST", "CPRT", "CRWD", "CSCO", "CSX", "CTAS", "DASH",
+    "DDOG", "EXC", "FANG", "FAST", "FER", "FTNT", "GEHC", "GILD", "GM", "GOOG",
+    "GOOGL", "HLT", "HON", "IDXX", "INTC", "INTU", "ISRG", "KDP", "KLAC", "KMB",
+    "LIN", "LITE", "LRCX", "MAR", "MDLZ", "MELI", "META", "MNST", "MPWR", "MRNA",
+    "MRVL", "MSFT", "MSTR", "MU", "NBIS", "NFLX", "NVDA", "NXPI", "ORLY", "PANW",
+    "PAYX", "PCAR", "PDD", "PEP", "PLTR", "PYPL", "QCOM", "REGN", "RKLB", "ROP",
+    "ROST", "SBUX", "SHOP", "SNDK", "SNPS", "STX", "TER", "TMUS", "TRI", "TSLA",
+    "TTWO", "TXN", "VRTX", "WDAY", "WDC", "WMT", "XEL"
+  ],
+  "DAX_MDAX_TECH": ["IFX.DE", "SAP.DE", "SIE.DE", "ENR.DE", "AIXA.DE", "BC8.DE", "JEN.DE", "NEM.DE", "TMV.DE", "UT8.DE"],
+  "SNAPSHOT_DATE": "2026-12"
+}
