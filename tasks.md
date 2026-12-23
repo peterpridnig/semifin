@@ -10,8 +10,8 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | Step | Description | Status | Lane / agent | Commit |
 |---|---|---|---|---|
 | S01 | Watchlist config + loader | ◐→gate✓ | lane/config · W1 · merged 75ac861 | f6b0257 |
-| S02 | `src/db.py` SQLite tables | ◐→gate✓ | lane/db · W1 · merged ad05051 | 50725fc |
-| S03 | `src/schemas.py` pydantic | ◐ | lane/schema · W1 | — |
+| S02 | `src/db.py` SQLite tables | gate✓+review✓ (fixes merged b21da2e) | lane/db · W1 · ☑ | 50725fc / 705faac |
+| S03 | `src/schemas.py` pydantic | ◐→gate✓ | lane/schema · W1 · merged 82e35d1 | 5a168ba |
 | S04 | `src/candles.py` ingest | ☐ | master (serial) | — |
 | S04b | Model tiers + spend budget plumbing | ☐ | master (serial) | — |
 | S05 | `market_client.py` tools | ☐ | lane/tools | — |
