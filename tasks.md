@@ -13,7 +13,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S02 | `src/db.py` SQLite tables | gate✓+review✓ (fixes merged b21da2e) | lane/db · W1 · ☑ | 50725fc / 705faac |
 | S03 | `src/schemas.py` pydantic | gate✓+security✓ (fixes merged 2720aa5) | lane/schema · W1 · ☑ | 5a168ba / 43f102e |
 | S04 | `src/candles.py` ingest | gate✓+review✓ (fixes e6b6b01, live re-check clean) | master (serial) · ☑ | 20b3781 / e6b6b01 |
-| S04b | Model tiers + spend budget plumbing | ☐ | master (serial) | — |
+| S04b | Model tiers + spend budget plumbing | ◐ | master (serial) · integrator | — |
 | S05 | `market_client.py` tools | ☐ | lane/tools | — |
 | S06 | `news_client.py` tools | ☐ | lane/tools | — |
 | S07 | Market-analyst fleet + base agent | ☐ | lane/agents | — |
