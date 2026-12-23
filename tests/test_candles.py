@@ -110,6 +110,99 @@ def test_bad_volume_or_ts_rejected(tmp_path: Path) -> None:
         conn.close()
 
 
+# --- NaN/Inf poison-row defense (S04 review blocker) ---------------------------------------
+
+
+def test_non_finite_price_string_rejected_at_upsert(tmp_path: Path) -> None:
+    conn = candles.open_store(candles.candle_path(tmp_path, "IFX.DE"))
+    try:
+        with pytest.raises(ValueError, match="non-finite"):
+            candles.upsert_bars(conn, "IFX.DE", [("t1", "NaN", "42", "41", "41.9", 5)])
+        with pytest.raises(ValueError, match="non-finite"):
+            candles.upsert_bars(conn, "IFX.DE", [("t1", "41.2", "42", "41", "Inf", 5)])
+        count = conn.execute("SELECT COUNT(*) AS n FROM candles").fetchone()["n"]
+    finally:
+        conn.close()
+    assert count == 0  # poison never stored
+
+
+def test_non_finite_dec_rejected(tmp_path: Path) -> None:
+    conn = candles.open_store(candles.candle_path(tmp_path, "IFX.DE"))
+    try:
+        with pytest.raises(ValueError, match="non-finite"):
+            candles.upsert_bars(
+                conn, "IFX.DE", [("t1", Decimal("NaN"), "42", "41", "41.9", 5)]
+            )
+    finally:
+        conn.close()
+
+
+def test_nnan_bars_skipped_in_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """NaN rows (holidays/untraded bars) are skipped, not stored or crashy."""
+    import sys
+    import types
+
+    class _FakeTimestamp:
+        def __init__(self, s: str) -> None:
+            self._s = s
+
+        def isoformat(self) -> str:
+            return self._s
+
+    rows = [
+        {"Open": 41.2, "High": 42.0, "Low": 40.9, "Close": 41.75, "Volume": 1000},
+        # NaN row: pandas carries np.float64("nan"), not None
+        {
+            "Open": float("nan"),
+            "High": float("nan"),
+            "Low": float("nan"),
+            "Close": float("nan"),
+            "Volume": float("nan"),
+        },
+        {"Open": 41.8, "High": 42.2, "Low": 41.5, "Close": 42.0, "Volume": 2000},
+    ]
+
+    class FakeTicker:
+        def __init__(self, symbol: str) -> None:
+            pass
+
+        def history(self, period: str, interval: str, auto_adjust: bool):
+            return _NanDF(rows)
+
+    class _FakeIndexTZ:
+        tz = None
+
+        def tz_localize(self, tz: str):
+            self.tz = tz
+            return self
+
+        tz_convert = tz_localize
+
+        def __iter__(self):
+            return iter(self.parent_rows)
+
+    class _NanDF:
+        def __init__(self, rws: list[dict]) -> None:
+            self._rows = rws
+            self.empty = not rws
+            self.index = _FakeIndexTZ()
+            self.index.parent_rows = [
+                _FakeTimestamp(f"2026-12-0{i + 1}T00:00:00+00:00")
+                for i in range(len(rws))
+            ]
+
+        def iterrows(self):
+            return zip(self.index, self._rows, strict=True)
+
+    fake_mod = types.ModuleType("yfinance")
+    fake_mod.Ticker = FakeTicker
+    monkeypatch.setitem(sys.modules, "yfinance", fake_mod)
+
+    bars = candles.fetch_bars("IFX.DE", "1d", period="5d")
+    assert len(bars) == 2  # the NaN row skipped
+    assert all(not any("NaN" in s for s in b[1:5]) for b in bars)  # no poison
+
+
 # --- boundary converters -------------------------------------------------------------------
 
 

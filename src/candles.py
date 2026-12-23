@@ -12,6 +12,7 @@ returned by yfinance are rejected at the boundary, callers pre-quantize via
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from collections.abc import Iterable
 from decimal import Decimal
@@ -28,8 +29,7 @@ CREATE TABLE IF NOT EXISTS candles (
     high      TEXT NOT NULL,
     low       TEXT NOT NULL,
     close     TEXT NOT NULL,
-    volume    INTEGER NOT NULL,
-    UNIQUE (ts)
+    volume    INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_candles_ts ON candles (ts DESC);
 """
@@ -57,6 +57,11 @@ def _dec(value: float | str | Decimal, field: str, symbol: str, ts: str) -> Deci
             "convert via Decimal(str(v)) before ingest (§11: never float)"
         )
     d = Decimal(str(value).strip())
+    if not d.is_finite():
+        raise ValueError(
+            f"non-finite {field!r} price for {symbol} {ts}: {value!r} "
+            "(NaN/Inf poison rows are rejected, gap_report covers gaps instead)"
+        )
     return d
 
 
@@ -99,13 +104,15 @@ def upsert_bars(
 
 def fetch_bars(
     symbol: str, timeframe: Timeframe, period: str = "1y"
-) -> list[tuple[str, ...]]:
+) -> list[tuple[str, str, str, str, str, int]]:
     """Fetch history from yfinance for one symbol + timeframe.
 
     Network call (public, keyless — yfinance rate budget §11, ~1 req/s
     global bucket owned by the S05 tool layer later; this ingest is a
     one-shot script path). Floats from yfinance are converted to
     decimal-strings here at the boundary — the single sanctioned bridge.
+    NaN rows (holidays, untraded bars) are skipped: gap_report surfaces
+    coverage so poison rows never reach the store.
     """
     import yfinance as yf
 
@@ -123,9 +130,14 @@ def fetch_bars(
     for idx, row in df.iterrows():
         ts = idx.isoformat()  # tz-aware UTC ISO-8601
         prices = {f: row.get(f) for f in ("Open", "High", "Low", "Close")}
-        if any(p is None for p in prices.values()):
+        if any(_is_nan(p) for p in prices.values()):
             continue  # skip gap row; gap_report surfaces coverage instead
         vol = row.get("Volume") or 0
+        if _is_nan(vol):
+            continue
+        vol_i = int(vol)
+        if vol_i < 0:
+            raise ValueError(f"negative volume {vol!r} for {symbol} {ts}")
         bars.append(
             (
                 ts,
@@ -133,10 +145,19 @@ def fetch_bars(
                 f"{Decimal(str(prices['High'])):.10f}",
                 f"{Decimal(str(prices['Low'])):.10f}",
                 f"{Decimal(str(prices['Close'])):.10f}",
-                int(vol),
+                vol_i,
             )
         )
     return bars
+
+
+def _is_nan(value: object) -> bool:
+    """True for None and for float NaN (pandas carries np.float64 nan, not None)."""
+    if value is None:
+        return True
+    if isinstance(value, float):
+        return math.isnan(value)
+    return False
 
 
 def ingest_symbol(
