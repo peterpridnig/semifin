@@ -1,0 +1,60 @@
+# config/watchlist.yaml — user-owned: sole source of truth for symbols,
+# the sector block (§7.1), per-symbol feeds, FX pairs (§11), model tiers
+# (§6.2) and market calendars (§4.1). Sector-generic: swapping sectors means
+# editing this file only — never code. Editable at runtime; the loader
+# re-validates every symbol against the allowlist
+# (symbols ∪ sector.index_proxies ∪ fx pairs).
+
+watchlist:
+  # AMS.SW placeholder default — S01 verified AMS.SW vs AMS.DE data quality
+  # (report-only); the user picks the better feed and edits it here.
+  - IFX.DE # Infineon — XETRA (EUR)
+  - MXL # MaxLinear — NASDAQ (USD); exchange mapping verified in setup
+  - AMS.SW # ams-OSRAM — SIX (CHF), §7 mapping
+  - INTC # Intel — NASDAQ (USD)
+
+sector:
+  name: semiconductors
+  # relative-strength + regime benchmarks (§4.3)
+  index_proxies: ["^SOX", "SOXX"]
+  # 1–2 sector news RSS feeds (§4.2, wired in S06)
+  feeds:
+    - "https://feeds.a.dj.com/rss/RSSMarketsMain.xml" # WSJ Markets (proxy)
+  keywords: [semiconductor, SOX, chip, foundry, fab, EDA, wafer] # §7.1
+  universe_seeds: ["^SOX", "NASDAQ-100", "DAX/MDAX"] # scout screener seeds §7.1
+
+# per-symbol news feeds (§4.2; every key is validated against the §11
+# allowlist — unknown symbol ⇒ load-time error), shape: list of {url: str}
+feeds:
+  IFX.DE:
+    - url: "https://www.infineon.com/rss/news" # company IR feed (placeholder)
+  MXL: []
+  AMS.SW:
+    - url: "https://ams-osram.com/news/rss" # unverified placeholder — user confirms
+  INTC: []
+
+models: # §6.2 tier assignment per agent; per-run --model may override
+  tierA: # strong model: NEWS, SCOUT, PROPOSAL (synthesis)
+    news: glm-5.3:cloud
+    scout: glm-5.3:cloud
+    proposal: glm-5.3:cloud
+  tierB: # flash model: MARK×N, SECTOR
+    market: glm-5.3-flash:cloud
+    sector: glm-5.3-flash:cloud
+
+# FX: quote-currency → yfinance pair; allowlist input (§11)
+fx:
+  USD: EURUSD=X # required for INTC/MXL
+  CHF: EURCHF=X # required if AMS.SW (SIX, CHF) stays the feed
+
+# per-exchange open/close hours (§4.1, MARK calendar gating, all local tz)
+calendar:
+  XETRA:
+    open: "09:00"
+    close: "17:30"
+  NASDAQ:
+    open: "09:30"
+    close: "16:00"
+  SIX:
+    open: "09:00"
+    close: "17:30"
