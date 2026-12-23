@@ -82,3 +82,5 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   screen → shortlist → one hop), candidates table migration v2 + lifecycle
   helpers, render_candidates renderer; 23 new tests, gate 444 green,
   ruff/black clean; merged pending (fill on merge).
+
+- 2026-12-23 22:35 — Stage-C code review: S10b, S10, S10c merge-safe; S09 + S11 fix-needed. Findings: F1 propose --symbol used another symbol's market brief (brief_latest lacks symbol filter — CRITICAL), F2 openpaw_send decide_push never wired into main() (caps unenforced), F3 R3 auto-supersede never applied (open rows accumulate), F4 cash-cap basis mixes currencies in size_hint. Fix lane lane/fix-c1 (.wt/fix) dispatched.
