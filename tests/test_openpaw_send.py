@@ -16,6 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import openpaw_send
 import pytest
 
+from src.db import kv_get, kv_get_int, kv_set, kv_set_int
+from src.db import open as open_db
+
 _NOW = datetime(2026, 12, 23, 12, 0, 0)
 
 _NOW = datetime(2026, 12, 23, 12, 0, 0)
@@ -211,3 +214,180 @@ def test_run_push_uses_injected_stub_tunnel_factory():
     assert calls["args"] == ("raspi0-opeter", 18765, 8765)
     assert code == 1
     assert text.startswith("CONNECTION ERROR:")
+
+
+# --------------------------------------------------------------------------- #
+# C-review F2: decide_push wired into main() (kv state via src.db)             #
+# --------------------------------------------------------------------------- #
+
+
+def _payload(proposal_id: str | None, symbol: str = "IFX.DE", day: str = "2026-12-23"):
+    head = f"# Proposal {symbol} — 2026-12-23T12:00:00+00:00"
+    if proposal_id is not None:
+        return f"{head}\n\nPROPOSAL-ID: {proposal_id}\n\nbody"
+    return f"{head} (entry near {day})\n\nbody"
+
+
+def test_parse_proposal_identity_from_head_or_line():
+    # bare PROPOSAL-ID line wins; head symbol+date is the fallback id
+    assert openpaw_send.parse_proposal_identity(_payload("p1")) == ("p1", "IFX.DE")
+    assert openpaw_send.parse_proposal_identity(_payload(None)) == (
+        "IFX.DE_2026-12-23",
+        "IFX.DE",
+    )
+    assert openpaw_send.parse_proposal_identity("no head at all") == (None, None)
+
+
+def test_f2_same_payload_pushed_twice_skips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p1"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    assert len(calls) == 1
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    assert len(calls) == 1  # second run: skip, no second transport
+    err = capsys.readouterr().err
+    assert "push skipped: already-pushed" in err
+
+
+def test_f2_hour_cap_blocks_repush_within_hour(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    db_path = tmp_path / "state.db"
+    now = datetime.now()
+    conn = open_db(db_path)
+    kv_set(
+        conn,
+        "last_push_IFX.DE",
+        json.dumps({"ts": (now - timedelta(minutes=10)).isoformat()}),
+    )
+    conn.commit()
+    conn.close()
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-hourly"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    rc = openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)])
+    assert rc == 0
+    assert calls == []  # hour-cap skip before any tunnel work
+    err = capsys.readouterr().err
+    assert "push skipped: hour-cap" in err
+
+
+def test_f2_day_cap_blocks_after_three_pushes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    db_path = tmp_path / "state.db"
+    conn = open_db(db_path)
+    kv_set_int(conn, f"push_day_IFX.DE_{datetime.now().date().isoformat()}", 3)
+    conn.commit()
+    conn.close()
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-day"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    assert calls == []
+    err = capsys.readouterr().err
+    assert "push skipped: day-cap" in err
+
+
+def test_f2_no_proposal_id_fails_open_without_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text("no head, no id — just text", encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    assert calls and len(calls) == 1  # the push ran fail-open
+    err = capsys.readouterr().err
+    assert "fail-open" in err
+    # fail-open ⇒ no discipline state persisted at all (schema_version is
+    # the only kv row; the open() init writes it on every fresh DB)
+    check = open_db(db_path)
+    keys = {r["key"] for r in check.execute("SELECT key FROM kv").fetchall()} - {
+        "schema_version"
+    }
+    assert keys == set()
+    check.close()
+
+
+def test_f2_dry_run_writes_no_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-dry"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    rc = openpaw_send.main(
+        ["--file", str(payload_file), "--db", str(db_path), "--dry-run"]
+    )
+    assert rc == 0
+    assert calls == []  # --dry-run never transports
+    err = capsys.readouterr().err
+    assert "ssh -N -L 18765:127.0.0.1:8765 raspi0-opeter" in err
+    # no state DB row anywhere (dry-run exits before the discipline block)
+    assert not db_path.exists()
+
+
+def test_f2_successful_push_persists_kv_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    # Happy path: the push runs, then the three kv keys land — the pushed
+    # row (with pushed_ids), the symbol's last-push ts and the day counter.
+    db_path = tmp_path / "state.db"
+    conn = open_db(db_path)
+    kv_set_int(conn, f"push_day_IFX.DE_{datetime.now().date().isoformat()}", 1)
+    conn.commit()
+    conn.close()
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-good"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    assert len(calls) == 1
+    check = open_db(db_path)
+    pushed = json.loads(kv_get(check, "pushed_p-good") or "{}")
+    assert pushed.get("pushed_ids") == ["p-good"]
+    last_push = json.loads(kv_get(check, "last_push_IFX.DE") or "{}")
+    assert last_push.get("ts")
+    day = kv_get_int(check, f"push_day_IFX.DE_{datetime.now().date().isoformat()}")
+    assert day == 2
+    check.close()

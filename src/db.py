@@ -426,6 +426,20 @@ def brief_list(conn: sqlite3.Connection, kind: str, limit: int = 50) -> list[dic
     return [json.loads(r["json"]) for r in rows]
 
 
+def brief_list_rows(conn: sqlite3.Connection, kind: str, limit: int = 50) -> list[dict]:
+    """Newest-first ``{"ts": ..., "payload": ...}`` rows of ``kind`` (F1).
+
+    Like :func:`brief_list` but keeps the row ``ts`` (payloads carry only a
+    coarse ``created_ts`` DATE; the §4.4 freshness gate needs the exact row
+    timestamp). Used by the proposal CLI's per-symbol market-brief walk.
+    """
+    rows = conn.execute(
+        "SELECT ts, json FROM briefs WHERE kind = ? ORDER BY id DESC LIMIT ?",
+        (kind, limit),
+    ).fetchall()
+    return [{"ts": r["ts"], "payload": json.loads(r["json"])} for r in rows]
+
+
 # --- proposals: Proposal rows + status lifecycle (§8, R3/R3b) ---------------------
 
 # Lifecycle: open → acted | dismissed | superseded | expired (§8).
