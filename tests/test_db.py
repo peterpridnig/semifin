@@ -29,7 +29,9 @@ def conn():
 def test_open_creates_all_s02_tables(conn):
     names = {
         r["name"]
-        for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
     }
     assert {
         "heartbeats",
@@ -45,17 +47,25 @@ def test_open_creates_all_s02_tables(conn):
 def test_no_kraken_execution_tables(conn):
     names = {
         r["name"]
-        for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
     }
     assert not {"approvals", "tickets", "fills", "pnl", "paper_equity"} & names
 
 
-def test_no_candidates_table_yet(conn):
+def test_candidates_table_from_migration(conn):
     names = {
         r["name"]
-        for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
     }
-    assert "candidates" not in names  # added later by the S10c migration, not S02
+    assert "candidates" in names  # [S10c] applied by the _FUTURE_TABLES hook
+    idx = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_candidates_symbol_ts'"
+    ).fetchall()
+    assert idx, "candidates(symbol, ts) index shipped by the migration"
 
 
 def test_wal_mode_active(tmp_path):
@@ -83,8 +93,11 @@ def test_foreign_keys_pragma_on(conn):
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
-def test_schema_version_recorded(conn):
-    assert db._schema_version(conn) == db.SCHEMA_VERSION
+def test_schema_version_migrated_to_2(conn):
+    # Fresh DBs stamp base SCHEMA_VERSION (1), then the version-2 candidates
+    # migration applies immediately (task contract: don't bump the base).
+    assert db.SCHEMA_VERSION == 1
+    assert db._schema_version(conn) == 2
 
 
 # --- idempotency: init twice OK ----------------------------------------------------
@@ -102,7 +115,7 @@ def test_reopen_is_idempotent_no_duplicate_tables(tmp_path):
     try:
         assert schema_rows == 1, "re-opening must not create duplicate tables"
         assert db.brief_latest(c2, "market")["payload"]["symbol"] == "IFX.DE"
-        assert db._schema_version(c2) == db.SCHEMA_VERSION
+        assert db._schema_version(c2) == 2  # base 1 + candidates migration 2
     finally:
         c2.close()
 
@@ -132,7 +145,9 @@ def test_future_table_migration_runs_exactly_once(tmp_path, monkeypatch):
     c1 = db.open(path)
     try:
         assert db._schema_version(c1) == 2  # migration stamped its own version
-        assert c1.execute("SELECT COUNT(*) FROM migration_probe_b9f3").fetchone()[0] == 1
+        assert (
+            c1.execute("SELECT COUNT(*) FROM migration_probe_b9f3").fetchone()[0] == 1
+        )
     finally:
         c1.close()
     c2 = db.open(path)  # second open: migration must NOT run again
@@ -183,7 +198,8 @@ def test_kv_set_overwrites(conn):
     db.kv_set(conn, "mode", "weekly15")
     db.kv_set(conn, "mode", "full")
     assert db.kv_get(conn, "mode") == "full"
-    assert db.kv_all(conn) == {"mode": "full", "schema_version": str(db.SCHEMA_VERSION)}
+    # schema_version migrates fresh DBs to 2 (S10c candidates) over base 1
+    assert db.kv_all(conn) == {"mode": "full", "schema_version": "2"}
 
 
 def test_kv_delete(conn):
@@ -217,7 +233,11 @@ def test_kv_float_roundtrip_precision(conn):
 
 def test_kv_json_roundtrip(conn):
     db.kv_set_json(conn, "weights", {"market": 0.5, "news": 0.3, "sector": 0.2})
-    assert db.kv_get_json(conn, "weights") == {"market": 0.5, "news": 0.3, "sector": 0.2}
+    assert db.kv_get_json(conn, "weights") == {
+        "market": 0.5,
+        "news": 0.3,
+        "sector": 0.2,
+    }
     assert db.kv_get_json(conn, "missing", {}) == {}
 
 
@@ -260,7 +280,9 @@ def test_to_money_rejects_float_literal():
 
 
 def test_holding_write_stores_decimal_strings(conn):
-    db.holding_write(conn, "2026-12-20T10:00:00", "IFX.DE", "BUY", "50", "41.20", "EUR", "1.90")
+    db.holding_write(
+        conn, "2026-12-20T10:00:00", "IFX.DE", "BUY", "50", "41.20", "EUR", "1.90"
+    )
     row = db.holdings_list(conn)[0]
     assert row["qty"] == "50" and row["price"] == "41.20" and row["fee"] == "1.90"
     with pytest.raises(ValueError):  # §7.2: loader rejects negative quantities
@@ -283,7 +305,10 @@ def test_holdings_oldest_first(conn):
     db.holding_write(conn, "t1", "IFX.DE", "SELL", "2", "44.00", "EUR")
     rows = db.holdings_list(conn)
     assert [r["ts"] for r in rows] == ["t2", "t3", "t1"]  # insertion order = FIFO order
-    assert [r["symbol"] for r in db.holdings_list(conn, symbol="IFX.DE")] == ["IFX.DE", "IFX.DE"]
+    assert [r["symbol"] for r in db.holdings_list(conn, symbol="IFX.DE")] == [
+        "IFX.DE",
+        "IFX.DE",
+    ]
 
 
 # --- tx() all-or-nothing ----------------------------------------------------------------
@@ -331,7 +356,9 @@ def test_brief_latest_picks_newest_of_kind(conn):
 
 def test_brief_json_roundtrip_via_json_module(conn):
     db.brief_write(conn, "sector", "t1", {"proxies": ["^SOX"], "ts": "2026-12-23"})
-    stored = conn.execute("SELECT json FROM briefs WHERE kind = 'sector'").fetchone()["json"]
+    stored = conn.execute("SELECT json FROM briefs WHERE kind = 'sector'").fetchone()[
+        "json"
+    ]
     assert json.loads(stored) == {"proxies": ["^SOX"], "ts": "2026-12-23"}
 
 
@@ -406,7 +433,9 @@ def test_proposal_status_check_constraint(conn):
 
 def test_dead_letter_insert_and_list_roundtrip(conn):
     payload = {"raw": "corrupt llm output"}
-    db.dead_letter_write(conn, "2026-12-23T10:00:00", "market-IFX.DE", "schema:reject", payload)
+    db.dead_letter_write(
+        conn, "2026-12-23T10:00:00", "market-IFX.DE", "schema:reject", payload
+    )
     rows = db.dead_letter_list(conn)
     assert len(rows) == 1
     assert rows[0]["agent"] == "market-IFX.DE"
@@ -418,7 +447,11 @@ def test_dead_letter_agent_filter_and_newest_first(conn):
     db.dead_letter_write(conn, "t1", "news", "schema:reject", {"raw": "a"})
     db.dead_letter_write(conn, "t2", "market-IFX.DE", "schema:reject", {"raw": "b"})
     db.dead_letter_write(conn, "t3", "news", "schema:reject", {"raw": "c"})
-    assert [r["agent"] for r in db.dead_letter_list(conn)] == ["news", "market-IFX.DE", "news"]
+    assert [r["agent"] for r in db.dead_letter_list(conn)] == [
+        "news",
+        "market-IFX.DE",
+        "news",
+    ]
     rows = db.dead_letter_list(conn, agent="news")
     assert [r["reason"] for r in rows] == ["schema:reject", "schema:reject"]
     assert [json.loads(r["json"])["raw"] for r in rows] == ["c", "a"]
@@ -449,7 +482,11 @@ def test_heartbeats_agent_filter(conn):
 def test_depot_snapshot_replace_and_get(conn):
     db.depot_snapshot_replace(
         conn,
-        {"equity_eur": Decimal("5000.00"), "cash_eur": "1500.00", "as_of": "2026-12-20"},
+        {
+            "equity_eur": Decimal("5000.00"),
+            "cash_eur": "1500.00",
+            "as_of": "2026-12-20",
+        },
         computed_at="2026-12-23T10:00:00",
     )
     snap = db.depot_snapshot_get(conn)
@@ -463,7 +500,9 @@ def test_depot_snapshot_replace_and_get(conn):
 def test_depot_snapshot_is_idempotent_replace(conn):
     db.depot_snapshot_replace(conn, {"equity_eur": "5000.00"}, "t1")
     db.depot_snapshot_replace(conn, {"equity_eur": "5100.00"}, "t2")
-    assert db.depot_snapshot_get(conn) == {"equity_eur": "5100.00"}  # mirror, not history
+    assert db.depot_snapshot_get(conn) == {
+        "equity_eur": "5100.00"
+    }  # mirror, not history
     ids = conn.execute("SELECT COUNT(*) AS n FROM depot_snapshot").fetchone()["n"]
     assert ids == 1
 

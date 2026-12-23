@@ -10,7 +10,8 @@ deliberately dropped: nothing executes here, the user trades manually (§8).
 
 Tables NOT created here:
 - `candidates` (scout, S10c) and the R6 `events` table (earnings calendar,
-  S08c) are added by a later migration hook — see ``init_schema``.
+  S08c) are added by the `_FUTURE_TABLES` migration hook — see
+  ``init_schema``:``_FUTURE_TABLES`` (candidates is migration version 2).
 
 Discipline (docs/agent-runtime-plan.md §6): one process ⇒ one writer. WAL
 mode, foreign keys on, autocommit per statement. All agents write only
@@ -31,7 +32,9 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
+
+from src.schemas import CandidateBrief
 
 SCHEMA_VERSION = 1
 
@@ -113,16 +116,36 @@ CREATE TABLE IF NOT EXISTS depot_snapshot (
 """
 
 # Migrations: later steps append rows here and init_schema() applies each
-# exactly once (guarded by the kv schema_version marker).
-# [S10c] `candidates` (scout rows + status lifecycle) is created by a future
-# migration — deliberately not part of the S02 schema.
+# exactly once (guarded by the kv schema_version marker). Fresh DBs are
+# stamped with the base SCHEMA_VERSION (1) first, then every migration with
+# version > 1 applies immediately in ascending order; existing DBs carry the
+# highest applied version and skip the ones at or below it.
+# [S10c] `candidates` — SCOUT shortlist rows + decision status lifecycle (§4.5:
+# new → user-rejected | watchlist-added | re-examine; the user alone edits
+# status — candidates are data, not config). Scores are decimal-strings
+# (-1..1 ratios, never float, §11); `sources` is a JSON list of URLs.
 _FUTURE_TABLES: dict[int, str] = {
-    # 2: """
-    # -- S10c migration example:
-    # CREATE TABLE IF NOT EXISTS candidates (
-    #     ...
-    # );
-    # """,
+    2: """
+    -- S10c migration (§4.5): scout candidate briefs.
+    CREATE TABLE IF NOT EXISTS candidates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        company TEXT NOT NULL,
+        exchange TEXT NOT NULL,
+        currency TEXT NOT NULL,
+        momentum TEXT NOT NULL,             -- decimal-string score -1..1
+        news_score TEXT NOT NULL,           -- decimal-string score -1..1
+        idea TEXT NOT NULL,
+        bear_case TEXT NOT NULL,
+        suggested_ticker TEXT NOT NULL,
+        sources TEXT NOT NULL,              -- JSON list
+        status TEXT NOT NULL DEFAULT 'new'
+            CHECK (status IN ('new', 'user-rejected', 'watchlist-added',
+                              're-examine'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_candidates_symbol_ts ON candidates(symbol, ts);
+    """,
 }
 
 
@@ -192,6 +215,20 @@ def tx(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         conn.execute("ROLLBACK")
         raise
     conn.execute("COMMIT")
+
+
+def _iso_ordered(value: Any) -> str:
+    """Canonical decimal-string for a score column (ISO key order, §11).
+
+    ``CandidateBrief.model_dump(mode="json")`` already hands the scores back
+    as finite decimal-strings; this re-parses through :class:`~decimal.Decimal`
+    and re-formats fixed-point so no float bridge can appear even if a caller
+    round-trips the payload through ``json.dumps(default=str)`` first.
+    """
+    d = Decimal(str(value))
+    if not d.is_finite():
+        raise ValueError(f"not a finite score: {value!r}")
+    return format(d, "f")
 
 
 # --- kv: mode / pause / budget flags and counters (§5, §6.3, S04b) ---------------
@@ -644,3 +681,95 @@ def kv_incr_if_below(conn: sqlite3.Connection, key: str, ceiling: int) -> int | 
     """
     with _WRITE_LOCK:
         return _kv_incr_if_below_unlocked(conn, key, ceiling)
+
+
+# --- candidates: SCOUT shortlist rows + status lifecycle (§4.5, S10c) --------------
+
+#: Decision statuses a candidate row moves through; the user (or a §5.1
+#: watchlist hook) sets them — never the scout itself, which inserts 'new'.
+CANDIDATE_STATUSES: Final = (
+    "new",
+    "user-rejected",
+    "watchlist-added",
+    "re-examine",
+)
+
+
+def candidate_write(conn: sqlite3.Connection, ts: str, brief: CandidateBrief) -> int:
+    """Insert one validated SCOUT candidate (§4.5) → row id.
+
+    ``brief`` must be an already-schema-validated
+    :class:`src.schemas.CandidateBrief` (the scout validates the hop output
+    first, S10c). Scores/stamps land as decimal-strings via ``str(Decimal)``
+    in ISO-key order (never float, §11); ``sources`` as a JSON list.
+    """
+    if not isinstance(brief, CandidateBrief):
+        raise TypeError("candidate_write expects a CandidateBrief")
+    payload = brief.model_dump(mode="json", by_alias=False)
+    cur = conn.execute(
+        "INSERT INTO candidates (ts, symbol, company, exchange, currency,"
+        " momentum, news_score, idea, bear_case, suggested_ticker, sources)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            ts,
+            payload["symbol"],
+            payload["company"],
+            payload["exchange"],
+            payload["currency"],
+            _iso_ordered(payload["momentum_score"]),
+            _iso_ordered(payload["news_score"]),
+            payload["idea"],
+            payload["bear_case"],
+            payload["suggested_ticker"],
+            json.dumps(payload["sources"], sort_keys=True),
+        ),
+    )
+    return cur.lastrowid  # type: ignore[return-value]
+
+
+def candidate_list(
+    conn: sqlite3.Connection,
+    status: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Newest-first candidate rows; optionally scoped to one status.
+
+    Rows come back as dicts with ``momentum`` / ``news_score`` still stored
+    decimal-strings and ``sources`` decoded to a JSON list (S12c pull
+    recipes read these); pass ``status=None`` for every candidate.
+    """
+    if status is not None and status not in CANDIDATE_STATUSES:
+        raise ValueError(
+            f"invalid candidate status: {status!r} (one of {CANDIDATE_STATUSES})"
+        )
+    sql = (
+        "SELECT id, ts, symbol, company, exchange, currency, momentum,"
+        " news_score, idea, bear_case, suggested_ticker, sources, status"
+        " FROM candidates"
+    )
+    params: list[Any] = []
+    if status is not None:
+        sql += " WHERE status = ?"
+        params.append(status)
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(limit)
+    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    for row in rows:
+        row["sources"] = list(json.loads(row["sources"]))
+    return rows
+
+
+def candidate_set_status(
+    conn: sqlite3.Connection, id: int, status: str  # noqa: A002 — task-contract name
+) -> None:
+    """Move one candidate through its lifecycle (§4.5); user-owned decision."""
+    if status not in CANDIDATE_STATUSES:
+        raise ValueError(
+            f"invalid candidate status: {status!r} (one of {CANDIDATE_STATUSES})"
+        )
+    cur = conn.execute(
+        "UPDATE candidates SET status = ? WHERE id = ?",
+        (status, id),
+    )
+    if cur.rowcount != 1:
+        raise ValueError(f"no candidate row with id {id}")

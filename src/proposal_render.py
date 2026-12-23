@@ -15,11 +15,15 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-from src.schemas import DISCLAIMER
+from src.schemas import DISCLAIMER, SUGGESTED_DISCLAIMER
 
 __all__ = ["render"]
 
 SECTION_RULE: Final[str] = "Depot & risk"  # §8.2 test-visible section name
+
+CANDIDATE_BANNER: Final[str] = (
+    "candidate — not on watchlist, not analyzed at proposal depth"  # §4.5 banner wording, echoed verbatim above the disclaimer  # noqa: E501
+)
 
 
 def _score_of(proposal: dict[str, Any]) -> str:
@@ -203,3 +207,60 @@ def _brief_lines(briefs: dict[str, object] | None) -> list[str]:
             f" {payload.get('bias', '?')} conf {payload.get('confidence', '?')}"
         )
     return out
+
+
+# --------------------------------------------------------------------------- #
+# SCOUT candidate brief (§4.5, S10c)                                           #
+# --------------------------------------------------------------------------- #
+
+
+def render_candidates(
+    ts: str,
+    briefs: list[dict[str, Any]],
+    *,
+    sector: str = "",
+) -> str:
+    """Markdown for one SCOUT run (§4.5): header + one section per candidate.
+
+    ``briefs`` are validated :class:`src.schemas.CandidateBrief` payloads
+    (``model_dump(mode="json")``) echoed verbatim — scores already
+    decimal-strings, no float ever reaches the file (§11). The standard
+    candidate banner heads the file and the verbatim
+    :const:`src.schemas.SUGGESTED_DISCLAIMER` closes it; pure string
+    shaping — no I/O, no LLM, no network.
+    """
+    lines: list[str] = []
+    lines.append(f"# SCOUT candidates — {ts}")
+    lines.append("")
+    if sector:
+        lines.append(f"Sector: {sector}")
+        lines.append("")
+    lines.append(f"**{CANDIDATE_BANNER}**")
+    lines.append("")
+    if not briefs:
+        lines.append("_no candidates kept this run_")
+        lines.append("")
+    for b in briefs:
+        lines.append(f"## {b.get('symbol', '?')} — {b.get('company', '?')}")
+        lines.append("")
+        lines.append(
+            f"- exchange/currency: {b.get('exchange', '?')} / "
+            f"{b.get('currency', '?')}"
+        )
+        lines.append(f"- momentum: {b.get('momentum_score', '?')}")
+        lines.append(f"- news score: {b.get('news_score', '?')}")
+        idea = str(b.get("idea", "")).strip()
+        lines.append("")
+        lines.append(f"**Idea:** {idea}")
+        lines.append("")
+        lines.append(f"**Bear case:** {str(b.get('bear_case', '')).strip()}")
+        lines.append("")
+        lines.append(f"**Suggested ticker:** {b.get('suggested_ticker', '?')}")
+        lines.append("")
+        lines.append("**Sources:**")
+        for url in b.get("sources") or []:
+            lines.append(f"- {url}")
+        lines.append("")
+    lines.append(f"---\n\n{SUGGESTED_DISCLAIMER}")
+    lines.append("")
+    return "\n".join(lines)
