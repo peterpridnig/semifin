@@ -25,7 +25,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S10 | `scripts/agent.py` CLI | ☐ | lane/clients | — |
 | S11 | OpenPaw push hop | gate✓ 371 (review pending) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
 | S10b | `screen_candidates()` tool | gate✓ 374 (review pending) | lane/scout · ☑ | 571537a / merged c8b1cf8 |
-| S10c | Scout agent + CandidateBrief | ☐ | lane/scout | — |
+| S10c | Scout agent + CandidateBrief | gate✓ 444 (review pending) | lane/scout2 · ☑ | (fill on merge) |
 | S12 | Supervisor core | ☐ | lane/orch | — |
 | S12b | Runtime-watchlist dynamics | ☐ | lane/orch | — |
 | S13 | Proposal tracking CLI | ☐ | lane/tracker | — |
@@ -72,3 +72,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 >>>>>>> lane/builder- 2026-12-23 — S09 done on lane/builder: decision builder + renderer +
   propose CLI (33 new tests, gate 390 green, ruff/black clean); merged
   78337b5.
+- 2026-12-23 — S10c done on lane/scout2: ScoutAgent (§4.5 daily-cap →
+  screen → shortlist → one hop), candidates table migration v2 + lifecycle
+  helpers, render_candidates renderer; 23 new tests, gate 444 green,
+  ruff/black clean; commit pending-merge.

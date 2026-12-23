@@ -35,12 +35,14 @@ from pydantic import (
 )
 
 __all__ = [
+    "SCOUT_MAX_CANDIDATES",
     "CandidateBrief",
     "DepotPosition",
     "DepotState",
     "MarketBrief",
     "NewsBrief",
     "Proposal",
+    "ScoutOutput",
     "SectorBrief",
     "find_injection",
     "normalize_for_screening",
@@ -469,7 +471,9 @@ def _check_positive_qty(value: Decimal) -> Decimal:
 
 def _check_avg_price(value: Decimal) -> Decimal:
     if not value.is_finite() or value < 0:
-        raise ValueError(f"avg_price must be a finite non-negative decimal, got {value}")
+        raise ValueError(
+            f"avg_price must be a finite non-negative decimal, got {value}"
+        )
     return value
 
 
@@ -517,7 +521,10 @@ class DepotState(_ContractStrict):
         str, Field(min_length=10, max_length=40, pattern=r"\d{4}-\d{2}-\d{2}")
     ]
     currency: Annotated[str, Field(min_length=3, max_length=8)]
-    cash: Annotated[dict[Annotated[str, Field(min_length=3, max_length=8)], NonNegativeMoney], Field(min_length=1, max_length=16)]
+    cash: Annotated[
+        dict[Annotated[str, Field(min_length=3, max_length=8)], NonNegativeMoney],
+        Field(min_length=1, max_length=16),
+    ]
     positions: list[DepotPosition] = Field(max_length=200)
     stale: bool = False
     ledger_newer_rows: int = 0
@@ -628,6 +635,25 @@ class CandidateBrief(_ContractStrict):
     @classmethod
     def _sources_must_be_urls(cls, value: list[str]) -> list[str]:
         return _check_urls(value)
+
+
+class ScoutOutput(_ContractStrict):
+    """One SCOUT hop = the shortlist of ≤ :data:`SCOUT_MAX_CANDIDATES`.
+
+    A pydantic ``RootModel[list[CandidateBrief]]`` is the bare alternative,
+    but a named wrapper keeps every hop contract self-describing: it
+    disambiguates a list payload from the ``{"reply": ...}`` wrapper, keeps
+    the ``extra=forbid`` rule applying to the envelope itself and lets the
+    §5.2 disclaimer stripping run over the top-level payload as well.
+    """
+
+    candidates: list[CandidateBrief] = Field(
+        max_length=5,
+    )
+
+
+#: §4.5 shortlist ceiling — the schema also caps, this is the code-side copy.
+SCOUT_MAX_CANDIDATES: Final[int] = 5
 
 
 # --------------------------------------------------------------------------- #
