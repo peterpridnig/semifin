@@ -36,6 +36,8 @@ from pydantic import (
 
 __all__ = [
     "CandidateBrief",
+    "DepotPosition",
+    "DepotState",
     "MarketBrief",
     "NewsBrief",
     "Proposal",
@@ -452,6 +454,102 @@ class SectorBrief(_ContractStrict):
 
     """Currency → impact ratio (e.g. ``USD`` → -0.30 for USD-quoted names)."""
     calendar_risks: TextList = []
+
+
+# --------------------------------------------------------------------------- #
+# DepotState (§7.2, S08c) — merged depot snapshot, additive schema class        #
+# --------------------------------------------------------------------------- #
+
+
+def _check_positive_qty(value: Decimal) -> Decimal:
+    if not value.is_finite() or value <= 0:
+        raise ValueError(f"qty must be a finite positive decimal, got {value}")
+    return value
+
+
+def _check_avg_price(value: Decimal) -> Decimal:
+    if not value.is_finite() or value < 0:
+        raise ValueError(f"avg_price must be a finite non-negative decimal, got {value}")
+    return value
+
+
+PositiveQty = Annotated[
+    Decimal,
+    BeforeValidator(_reject_float),
+    AfterValidator(_check_positive_qty),
+]
+
+NonNegativeMoney = Annotated[
+    Decimal,
+    BeforeValidator(_reject_float),
+    AfterValidator(_check_money),
+    AfterValidator(_check_avg_price),
+]
+
+
+def _normalize_symbol(raw: str) -> str:
+    """Collapse whitespace and uppercase — symbol identity is case-insensitive."""
+    return " ".join(str(raw).split()).upper()
+
+
+class DepotPosition(_ContractStrict):
+    """One symbol's merged position (qty + FIFO average price, decimal-only)."""
+
+    symbol: Annotated[
+        str,
+        Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9^.\-=:]+$"),
+    ]
+    qty: PositiveQty
+    avg_price: NonNegativeMoney
+    source: Literal["ledger", "yaml"]
+
+
+class DepotState(_ContractStrict):
+    """Merged §7.2 depot view (config/depot.yaml + holdings ledger).
+
+    Cash is always from depot.yaml; per-symbol qty/avg_price come from the
+    ledger when it covers the symbol, else from the yaml row. ``as_of`` is
+    the OLDER of (yaml as_of, newest ledger entry). Money is Decimal only —
+    a ``float`` payload anywhere is a contract breach (§11).
+    """
+
+    as_of: Annotated[
+        str, Field(min_length=10, max_length=40, pattern=r"\d{4}-\d{2}-\d{2}")
+    ]
+    currency: Annotated[str, Field(min_length=3, max_length=8)]
+    cash: Annotated[dict[Annotated[str, Field(min_length=3, max_length=8)], NonNegativeMoney], Field(min_length=1, max_length=16)]
+    positions: list[DepotPosition] = Field(max_length=200)
+    stale: bool = False
+    ledger_newer_rows: int = 0
+    """Count of holdings entries newer than the yaml ``as_of`` (§7.2 warning)."""
+    newest_ledger_ts: str | None = None
+
+    @field_validator("positions")
+    @classmethod
+    def _unique_symbols(cls, value: list[DepotPosition]) -> list[DepotPosition]:
+        seen: set[str] = set()
+        for pos in value:
+            if pos.symbol in seen:
+                raise ValueError(f"duplicate position symbol: {pos.symbol}")
+            seen.add(pos.symbol)
+        return value
+
+    def position(self, symbol: str) -> DepotPosition | None:
+        """Merged position for ``symbol`` (case/whitespace-insensitive), or None."""
+        normalized = _normalize_symbol(symbol)
+        for pos in self.positions:
+            if _normalize_symbol(pos.symbol) == normalized:
+                return pos
+        return None
+
+    def cash_value(self, currency: str) -> Decimal:
+        """Known cash in ``currency`` (upper-case); 0 when absent."""
+        return self.cash.get(currency.strip().upper(), Decimal("0"))
+
+    def cash_total_eur(self) -> Decimal:
+        """All cash expressed in the state's base ``currency`` (assumes 1:1 —
+        FX conversion happens upstream via the §7 EURUSD reference rate)."""
+        return sum(self.cash.values(), Decimal("0"))
 
 
 # --------------------------------------------------------------------------- #

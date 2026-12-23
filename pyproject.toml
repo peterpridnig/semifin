@@ -24,6 +24,10 @@ max-args = 8
 ]
 "src/db.py" = ["A001", "PLR0913", "PLR0917", "RUF002", "E501"]
 "src/schemas.py" = ["N815", "PLC0415", "RUF001", "RUF002", "E501"]
+# depot/risk modules echo §7.2/§8.2 prose (−5% killswitch, 22:00–07:00, ×0.5…
+# kept verbatim); E501: long message strings and §-prose kept verbatim.
+"src/depot.py" = ["RUF001", "RUF002", "RUF003", "E501", "PLR2004", "PLC0415"]
+"src/risk.py" = ["RUF001", "RUF002", "RUF003", "E501", "N812", "PLC0415"]
 # candles: yfinance is imported lazily so a missing package only breaks ingest
 "src/candles.py" = ["PLC0415"]
 "src/agent.py" = ["PLR0913", "PLR0917"]
