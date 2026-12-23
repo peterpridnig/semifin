@@ -18,9 +18,9 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S06 | `news_client.py` tools | gate✓+review✓ (fixes merged 7da375a) | lane/client-news · ☑ | d7fa50c / 7da375a |
 | S07 | Market-analyst fleet + base agent | gate✓+review✓ (fixes 1e3c8d0: TOCTOU + 2-strike rejects) | master (integrator, wave B2 base) · ☑ | aaad06d / 1e3c8d0 |
 | S08c | Depot + risk modules | gate✓+review✓ (fixes merged aae718f) | lane/depot-risk · ☑ | 01c306e / aae718f |
-| S08 | News analyst agent | ☐ | lane/agents | — |
+| S08 | News analyst agent | gate✓ 350 (review pending) | lane/agents-news · ☑ | 929e557 (merged) |
 | S08d | `depot_client.py` read-only context | gate✓ 343 (review pending) | lane/agents · ☑ | f334105 (merged) |
-| S08b | Sector analyst agent | ☐ | lane/agents | — |
+| S08b | Sector analyst agent | gate✓ 357 (review pending) | lane/agents-sector · ☑ | 344e2d5 (merged 580b76a) |
 | S09 | Merge barrier + proposal builder | ☐ | lane/builder | — |
 | S10 | `scripts/agent.py` CLI | ☐ | lane/clients | — |
 | S11 | OpenPaw push hop | ☐ | lane/clients | — |
