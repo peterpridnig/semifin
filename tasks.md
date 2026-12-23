@@ -42,3 +42,16 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   **M1 Stage A complete** (S01–S04b all ☑); pushed 862b6a2..c5c53eb to
   origin/master. Token meter last reading 32.2% weekly (18:31).
 - 2026-12-23 — M2 opened: wave B1 lanes client-mkt (S05), client-news (S06), depot-risk (S08c) dispatched; deps pytest-asyncio+feedparser installed.
+- 2026-12-23 — Wave B1 done: S05 (merged 4a3e68e), S06 (7da375a), S07
+  (1e3c8d0), S08c (aae718f) — all gate✓+review✓ with fixes merged.
+- 2026-12-23 — Wave B2 done: S08d (f334105), S08 (929e557), S08b
+  (344e2d5→580b76a) — merged, gate 357 green on master (86eec62). Code
+  reviews for B2 deferred to M3 opener (reviews pending in board).
+- 2026-12-23 — **M2 exit demo PASS (all 12 checks)** on master 86eec62:
+  fake-LLM fleet wave → 4 MarketBriefs + 1 NewsBrief + 1 SectorBrief
+  persisted with right kinds; 6/6 heartbeats ok; 0 dead-letters;
+  depot_context(IFX.DE) → held:true qty 50 share_of_book 0.3766, no
+  cash/avg/veto keys leaked; depot_summary clean. **M2 Stage B complete
+  (S05–S08d all merged).**
+- 2026-12-23 — token meter last reading 43.8% weekly (19:20, glm-5.3-flash
+  6,201 req); next warn level 48.3%.
