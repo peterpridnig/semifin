@@ -15,7 +15,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S04 | `src/candles.py` ingest | gate✓+review✓ (fixes e6b6b01, live re-check clean) | master (serial) · ☑ | 20b3781 / e6b6b01 |
 | S04b | Model tiers + spend budget plumbing | ☑ | master (serial) · integrator · ☑ | c5c53eb |
 | S05 | `market_client.py` tools | ◐ | lane/client-mkt | — |
-| S06 | `news_client.py` tools | ◐ | lane/client-news | — |
+| S06 | `news_client.py` tools | gate✓ (review pending) | lane/client-news · ☑ | d7fa50c |
 | S07 | Market-analyst fleet + base agent | ☐ | lane/agents | — |
 | S08c | Depot + risk modules | ◐ | lane/depot-risk | — |
 | S08 | News analyst agent | ☐ | lane/agents | — |
