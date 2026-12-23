@@ -8,3 +8,17 @@ select = ["E", "F", "W", "I", "N", "UP", "B", "A", "PYI", "RUF", "SIM", "TRY", "
 ignore = ["TRY003", "TRY004"]
 [tool.ruff.lint.pylint]
 max-args = 8
+
+[tool.ruff.lint.per-file-ignores]
+# Unicode §-refs and allowlist-union prose are deliberate in docs-bearing code;
+# A001: db.open mirrors sqlite3; PLR0913/17: typed SQLite helpers are wide;
+# N815/PLC0415: tierA/tierB keys are §6.2 config names (not class attrs), the
+# conditional import is the optional pydantic_core guard; E501: long fixture
+# strings and §-prose kept verbatim.
+"skills/semifin/config.py" = [
+    "RUF001", "RUF002", "RUF003", "E501", "N815", "PLC0415",
+]
+"src/db.py" = ["A001", "PLR0913", "PLR0917", "RUF002", "E501"]
+"src/schemas.py" = ["N815", "PLC0415", "RUF001", "RUF002", "E501"]
+"tests/*" = ["PLR2004", "E501", "RUF001", "RUF002", "RUF003", "RUF043"]
+"conftest.py" = ["E402"]
