@@ -22,10 +22,10 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S08d | `depot_client.py` read-only context | gate✓ 343 review✓ | lane/agents · ☑ | f334105 (merged) |
 | S08b | Sector analyst agent | gate✓ 357 review✓ (fx-rate nit) | lane/agents-sector · ☑ | 344e2d5 (merged 580b76a) |
 | S09 | Merge barrier + proposal builder | gate✓ 390 (review pending) | lane/builder · ☑ | 0edd3a8 / merged 78337b5 |
-| S10 | `scripts/agent.py` CLI | gate✓ 436 (review pending) | lane/clients2 · ☑ | d21e913 (merged) |
+| S10 | `scripts/agent.py` CLI | gate✓ 436 review✓ (low nits) | lane/clients2 · ☑ | d21e913 (merged) |
 | S11 | OpenPaw push hop | gate✓ 371 (review pending) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
 | S10b | `screen_candidates()` tool | gate✓ 374 (review pending) | lane/scout · ☑ | 571537a / merged c8b1cf8 |
-| S10c | Scout agent + CandidateBrief | gate✓ 444 (review pending) | lane/scout2 · ☑ | 807410d (merged) |
+| S10c | Scout agent + CandidateBrief | gate✓ 444 review✓ | lane/scout2 · ☑ | 807410d (merged) |
 | S12 | Supervisor core | ☐ | lane/orch | — |
 | S12b | Runtime-watchlist dynamics | ☐ | lane/orch | — |
 | S13 | Proposal tracking CLI | ☐ | lane/tracker | — |
@@ -84,3 +84,5 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   ruff/black clean; merged pending (fill on merge).
 
 - 2026-12-23 22:35 — Stage-C code review: S10b, S10, S10c merge-safe; S09 + S11 fix-needed. Findings: F1 propose --symbol used another symbol's market brief (brief_latest lacks symbol filter — CRITICAL), F2 openpaw_send decide_push never wired into main() (caps unenforced), F3 R3 auto-supersede never applied (open rows accumulate), F4 cash-cap basis mixes currencies in size_hint. Fix lane lane/fix-c1 (.wt/fix) dispatched.
+
+- 2026-12-23 22:55 — Fix lane merged (083fb47 → merge): F1 symbol-filter for market briefs (brief_list_rows), F2 decide_push wired into openpaw_send main with kv fire discipline + fail-open, F3 supersede_open_proposals after write, F4 base-currency free-capital basis + buy:fx-missing-cash flag. 16 new tests. Master gate 475 passed, ruff clean. Pushed.
