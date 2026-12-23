@@ -21,10 +21,10 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S08 | News analyst agent | gate✓ 350 review✓ (3 cosmetic nits) | lane/agents-news · ☑ | 929e557 (merged) |
 | S08d | `depot_client.py` read-only context | gate✓ 343 review✓ | lane/agents · ☑ | f334105 (merged) |
 | S08b | Sector analyst agent | gate✓ 357 review✓ (fx-rate nit) | lane/agents-sector · ☑ | 344e2d5 (merged 580b76a) |
-| S09 | Merge barrier + proposal builder | gate✓ 390 (review pending) | lane/builder · ☑ | 0edd3a8 / merged 78337b5 |
+| S09 | Merge barrier + proposal builder | gate✓ review✓ (F1/F3 fixed) | lane/builder · ☑ | 0edd3a8 / merged 78337b5 |
 | S10 | `scripts/agent.py` CLI | gate✓ 436 review✓ (low nits) | lane/clients2 · ☑ | d21e913 (merged) |
-| S11 | OpenPaw push hop | gate✓ 371 (review pending) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
-| S10b | `screen_candidates()` tool | gate✓ 374 (review pending) | lane/scout · ☑ | 571537a / merged c8b1cf8 |
+| S11 | OpenPaw push hop | gate✓ review✓ (F2 fixed) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
+| S10b | `screen_candidates()` tool | gate✓ review✓ | lane/scout · ☑ | 571537a / merged c8b1cf8 |
 | S10c | Scout agent + CandidateBrief | gate✓ 444 review✓ | lane/scout2 · ☑ | 807410d (merged) |
 | S12 | Supervisor core | ☐ | lane/orch | — |
 | S12b | Runtime-watchlist dynamics | ☐ | lane/orch | — |
@@ -95,3 +95,5 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   5. re-run ⇒ auto-supersede (1 open row, 1 superseded — F1/F3 fixes demonstrated live).
   6. fire discipline (no tunnel, deterministic clock): already-pushed/hour-cap/3-per-day-cap all enforced; dry-run writes no state; failed tunnel = logged skip, no stamp (§5.2 bot-down path).
   7. scout daily-cap: skipped:true reason:daily-cap, kv untouched, zero tool/LLM calls (boom-llm proof); propose runs with dead OLLAMA_HOST ⇒ deterministic floor still emits (§6.3 no-LLM path).
+
+- 2026-12-23 23:15 — **M3 CLOSED ✅** — all 5 steps (S09/S10/S10b/S10c/S11) merged + review✓ (fixes F1–F4 via lane/fix-c1 083fb47 → merge dabef13); master 475 tests passing, ruff clean; exit demo 7/7 (§12). Remaining: deferred nits (F5–F7) → post-M3 cleanup lane / folded into Stage D review.
