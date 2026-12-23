@@ -21,7 +21,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S08 | News analyst agent | gate✓ 350 (review pending) | lane/agents-news · ☑ | 929e557 (merged) |
 | S08d | `depot_client.py` read-only context | gate✓ 343 (review pending) | lane/agents · ☑ | f334105 (merged) |
 | S08b | Sector analyst agent | gate✓ 357 (review pending) | lane/agents-sector · ☑ | 344e2d5 (merged 580b76a) |
-| S09 | Merge barrier + proposal builder | gate✓ 390 (review pending) | lane/builder · ☑ | pending-merge |
+| S09 | Merge barrier + proposal builder | gate✓ 390 (review pending) | lane/builder · ☑ | 0edd3a8 / merged 78337b5 |
 | S10 | `scripts/agent.py` CLI | ☐ | lane/clients | — |
 | S11 | OpenPaw push hop | gate✓ 371 (review pending) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
 | S10b | `screen_candidates()` tool | gate✓ 374 (review pending) | lane/scout · ☑ | 571537a / merged c8b1cf8 |
@@ -71,4 +71,4 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   pending-merge.
 >>>>>>> lane/builder- 2026-12-23 — S09 done on lane/builder: decision builder + renderer +
   propose CLI (33 new tests, gate 390 green, ruff/black clean); merged
-  pending-hash.
+  78337b5.
