@@ -6,9 +6,17 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+import yaml
+from pydantic import ValidationError
 
 from skills.semifin import config as cfgmod
-from skills.semifin.config import CalendarHours, load_watchlist_config, parse_money
+from skills.semifin.config import (
+    CalendarHours,
+    load_watchlist_config,
+    load_yaml_strict,
+    normalize_symbol,
+    parse_money,
+)
 
 WatchlistConfig = cfgmod.WatchlistConfig
 
@@ -71,7 +79,7 @@ feeds:
     - url: "https://example.com/rss"
 """,
     )
-    with pytest.raises(Exception, match="BOGUS.TA"):
+    with pytest.raises(ValidationError, match="BOGUS.TA"):
         load_watchlist_config(p)
 
 
@@ -93,7 +101,7 @@ sector:
   keywords: [chip]
 """,
     )
-    with pytest.raises(Exception, match="duplicate watchlist symbols"):
+    with pytest.raises(ValidationError, match="duplicate watchlist symbols"):
         load_watchlist_config(p)
 
 
@@ -111,7 +119,7 @@ models:
   tierB: {}
 """,
     )
-    with pytest.raises(Exception, match="empty model id"):
+    with pytest.raises(ValidationError, match="empty model id"):
         load_watchlist_config(p)
 
 
@@ -203,10 +211,194 @@ def test_calendar_parsed_with_xetra_nasdaq_six(cfg) -> None:
 def test_calendar_hours_validation() -> None:
     h = CalendarHours(open="09:00", close="13:00", half_days=["2026-12-24"])
     assert h.half_days == ["2026-12-24"]
-    with pytest.raises(ValueError, match="expected HH:MM time"):
+    with pytest.raises(ValidationError, match="expected HH:MM time"):
         CalendarHours(open="9am", close="17:30")
-    with pytest.raises(ValueError, match="expected ISO date"):
+    with pytest.raises(ValidationError, match="expected ISO date"):
         CalendarHours(open="09:00", close="17:30", holidays=["24.12.2026"])
+
+
+# --- review fixes: symbol normalization (blocker 1) ---------------------------
+
+
+def test_normalized_duplicates_rejected(tmp_path) -> None:
+    # ' intc ' and 'INTC' are the same ticker after strip+upper
+    p = _write(
+        tmp_path,
+        """
+watchlist: [" intc ", INTC]
+sector: {name: semiconductors, index_proxies: [], keywords: [chip]}
+""",
+    )
+    with pytest.raises(ValidationError, match="duplicate watchlist symbols: INTC"):
+        load_watchlist_config(p)
+
+
+def test_symbols_stored_normalized(tmp_path) -> None:
+    p = _write(
+        tmp_path,
+        """
+watchlist: [" ifx.de "]
+sector: {name: s, index_proxies: [], keywords: [c]}
+""",
+    )
+    c = load_watchlist_config(p)
+    assert [str(s) for s in c.symbols] == ["IFX.DE"]
+    assert c.is_allowed("IFX.DE") and c.is_allowed("ifx.de")
+
+
+def test_normalized_key_variants_share_feeds(tmp_path) -> None:
+    # feeds keyed by a case/space variant resolve onto the canonical symbol
+    p = _write(
+        tmp_path,
+        """
+watchlist: [IFX.DE]
+sector: {name: s, index_proxies: [], keywords: [c]}
+feeds:
+  " ifx.de ":
+    - url: "https://example.com/ifx"
+""",
+    )
+    c = load_watchlist_config(p)
+    assert c.feeds_for("IFX.DE") == ["https://example.com/ifx"]
+    assert c.feeds_for(" ifx.de ") == c.feeds_for("IFX.DE")
+
+
+def test_normalize_symbol_unit() -> None:
+    assert normalize_symbol(" intc ") == "INTC"
+    assert normalize_symbol("intc") == normalize_symbol(" InTc ")
+    assert normalize_symbol("^SOX") == "^SOX"
+
+
+# --- review fixes: strict YAML loader (blocker 2 + nit 3) ---------------------
+
+
+def test_duplicate_yaml_key_rejected(tmp_path) -> None:
+    # top-level duplicate: PyYAML default would silently keep the last one
+    p = _write(
+        tmp_path,
+        """
+watchlist: [IFX.DE]
+sector: {name: s, index_proxies: [], keywords: [c]}
+watchlist: [INTC]
+""",
+    )
+    with pytest.raises(yaml.constructor.ConstructorError, match="duplicate YAML key"):
+        load_watchlist_config(p)
+
+
+def test_duplicate_nested_yaml_key_rejected(tmp_path) -> None:
+    # per-symbol feeds duplicate at a nested mapping level
+    p = _write(
+        tmp_path,
+        """
+watchlist: [IFX.DE]
+sector: {name: s, index_proxies: [], keywords: [c]}
+feeds:
+  IFX.DE:
+    - url: "https://a"
+  IFX.DE:
+    - url: "https://b"
+""",
+    )
+    with pytest.raises(yaml.constructor.ConstructorError, match="duplicate YAML key"):
+        load_watchlist_config(p)
+
+
+def test_yaml_11_scalars_stay_strings(tmp_path) -> None:
+    # the strict loader returns raw strings for YAML 1.1 implicit scalars
+    # (bool: on/yes, timestamp, %, float) — the models decide semantics
+    p = tmp_path / "scalars.yaml"
+    p.write_text(
+        "flag: ON\nlegacy: yes\nsomeday: 2026-01-02\npercent: 50%\nnumber: 3.14",
+        encoding="utf-8",
+    )
+    raw = load_yaml_strict(p)
+    assert raw["flag"] == "ON" and isinstance(raw["flag"], str)
+    assert raw["legacy"] == "yes"
+    assert raw["someday"] == "2026-01-02"
+    assert isinstance(raw["someday"], str)
+    assert raw["percent"] == "50%"
+    assert raw["number"] == "3.14"
+
+
+def test_calendar_close_before_open_rejected(tmp_path) -> None:
+    p = _write(
+        tmp_path,
+        """
+watchlist: [IFX.DE]
+sector: {name: s, index_proxies: [], keywords: [c]}
+calendar:
+  TESTEX:
+    open: "17:30"
+    close: "09:00"
+""",
+    )
+    with pytest.raises(ValidationError, match="open must be before close"):
+        load_watchlist_config(p)
+
+
+def test_calendar_open_equals_close_rejected() -> None:
+    with pytest.raises(ValidationError, match="open must be before close"):
+        CalendarHours(open="09:00", close="09:00")
+
+
+def test_fx_and_proxies_normalized(tmp_path) -> None:
+    # nit 6: normalization reaches fx keys/pairs and index proxies too
+    p = _write(
+        tmp_path,
+        """
+watchlist: [IFX.DE]
+sector: {name: s, index_proxies: [" soxx "], keywords: [c]}
+fx:
+ USD: " EURUSD=X "
+""",
+    )
+    c = load_watchlist_config(p)
+    assert [str(s) for s in c.sector.index_proxies] == ["SOXX"]
+    assert dict(c.fx.pairs) == {"USD": "EURUSD=X"}
+    assert c.is_allowed("EURUSD=X") and c.is_allowed("SOXX")
+
+
+def test_duplicate_fx_pair_and_currency_rejected(tmp_path) -> None:
+    base = """
+watchlist: [IFX.DE]
+sector: {name: s, index_proxies: [], keywords: [c]}
+fx:
+  USD: EURUSD=X
+  EUR: " EURUSD=X "
+"""
+    with pytest.raises(ValidationError, match="duplicate fx pairs"):
+        load_watchlist_config(_write(tmp_path, base))
+
+    p2 = _write(
+        tmp_path,
+        """
+watchlist: [IFX.DE]
+sector: {name: s, index_proxies: [], keywords: [c]}
+fx:
+  USD: EURUSD=X
+  usd: EURCHF=X
+""",
+    )
+    with pytest.raises(ValidationError, match="duplicate fx currency key"):
+        load_watchlist_config(p2)
+
+
+def test_duplicate_index_proxies_rejected(tmp_path) -> None:
+    p = _write(
+        tmp_path,
+        "watchlist: [IFX.DE]\nsector: {name: s, keywords: [c], index_proxies: [SOXX, soxx]}\n",
+    )
+    with pytest.raises(ValidationError, match="duplicate index proxies: SOXX"):
+        load_watchlist_config(p)
+
+
+# --- nit 4: §6.3 knobs carried by the loader ---------------------------------
+
+
+def test_enabled_and_budget_preset_roundtrip(cfg) -> None:
+    assert cfg.enabled == {"NEWS": True, "SECTOR": True}
+    assert cfg.budget_preset is None
 
 
 # --- sector-generic: swapping the block is a config-only change (§7.1) --------
