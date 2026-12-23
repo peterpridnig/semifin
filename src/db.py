@@ -111,7 +111,8 @@ CREATE TABLE IF NOT EXISTS depot_snapshot (
 );
 """
 
-# Later migrations are appended here and applied by _migrate() below.
+# Migrations: later steps append rows here and init_schema() applies each
+# exactly once (guarded by the kv schema_version marker).
 # [S10c] `candidates` (scout rows + status lifecycle) is created by a future
 # migration — deliberately not part of the S02 schema.
 _FUTURE_TABLES: dict[int, str] = {
@@ -134,7 +135,9 @@ def open(path: Path | str | None = None) -> sqlite3.Connection:
 
     Idempotent — safe to call on every run and concurrently in tests.
     """
-    conn = sqlite3.connect(Path(path) if path else default_path(), isolation_level=None)
+    path = Path(path) if path else default_path()
+    path.parent.mkdir(parents=True, exist_ok=True)  # data/ is git-ignored (§9)
+    conn = sqlite3.connect(path, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
@@ -146,7 +149,10 @@ def open(path: Path | str | None = None) -> sqlite3.Connection:
 def init_schema(conn: sqlite3.Connection) -> None:
     """Create all tables + indexes if absent; idempotent (CREATE IF NOT EXISTS)."""
     conn.executescript(SCHEMA)
-    _set_schema_version(conn)
+    if _schema_version(conn) < SCHEMA_VERSION:
+        # Fresh DB, or a pre-marker DB whose base tables already exist — stamp
+        # without re-running anything; _FUTURE_TABLES below stays untouched.
+        _set_schema_version(conn)
     for version, ddl in sorted(_FUTURE_TABLES.items()):
         if _schema_version(conn) < version:
             conn.executescript(ddl)
@@ -242,6 +248,10 @@ def kv_int_roundtrip(conn: sqlite3.Connection, key: str, value: int) -> int:
 
 def to_money(value: Decimal | str | int) -> str:
     """Canonical TEXT form for money columns (decimal-strings, never float)."""
+    if isinstance(value, float):
+        # No implicit float bridge: binary-float artifacts must never reach a
+        # money column (§11). Callers convert deliberately via str(...).
+        raise TypeError(f"float is not a money value (§11): {value!r}")
     if isinstance(value, Decimal):
         d = value
     else:
@@ -491,13 +501,29 @@ def depot_snapshot_replace(
 ) -> None:
     """Atomically replace the computed DepotState mirror (depot loader = writer).
 
-    Money values may be passed as Decimal (formatted by ``to_money``); a
-    None value is stored as empty string. Read-only for everything else (§5.3).
+    Money values may be passed as Decimal (formatted by ``to_money``); plain
+    strings (dates like ``as_of``, flags) are stored verbatim, ``None`` is
+    stored as empty string. A float is rejected outright — no binary-float
+    artifacts in the mirror (§11). Read-only for everything else (§5.3).
     """
-    rows = [
-        (key, "" if value is None else to_money(value) if isinstance(value, Decimal) else value)
-        for key, value in snapshot.items()
-    ]
+    rows: list[tuple[str, str]] = []
+    for key, value in snapshot.items():
+        if isinstance(value, float):
+            raise TypeError(
+                f"depot_snapshot[{key!r}]: float is not a money value (§11);"
+                " pass Decimal or an exact decimal-string"
+            )
+        if value is None:
+            rows.append((key, ""))
+        elif isinstance(value, Decimal):
+            rows.append((key, to_money(value)))
+        elif isinstance(value, str):
+            rows.append((key, value))
+        else:
+            raise TypeError(
+                f"depot_snapshot[{key!r}]: unsupported type {type(value).__name__};"
+                " expected Decimal, str or None"
+            )
     with tx(conn):
         conn.execute("DELETE FROM depot_snapshot")
         conn.executemany(

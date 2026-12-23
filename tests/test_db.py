@@ -116,6 +116,47 @@ def test_init_schema_twice_on_one_connection(conn):
     assert n == 1
 
 
+def test_future_table_migration_runs_exactly_once(tmp_path, monkeypatch):
+    """Simulated S10c migration: applies once, never re-runs (BLOCKER 2 probe).
+
+    Directly guards init_schema()'s schema_version logic — with the original
+    unconditional `_set_schema_version` the marker was reset on every open and
+    the "migration" table re-executed (duplicate rows) on the second open.
+    """
+    ddl = (
+        "CREATE TABLE IF NOT EXISTS migration_probe_b9f3 (marker TEXT);"
+        "INSERT INTO migration_probe_b9f3 (marker) VALUES ('x');"
+    )
+    monkeypatch.setattr(db, "_FUTURE_TABLES", {2: ddl})
+    path = tmp_path / "state.db"
+    c1 = db.open(path)
+    try:
+        assert db._schema_version(c1) == 2  # migration stamped its own version
+        assert c1.execute("SELECT COUNT(*) FROM migration_probe_b9f3").fetchone()[0] == 1
+    finally:
+        c1.close()
+    c2 = db.open(path)  # second open: migration must NOT run again
+    try:
+        assert db._schema_version(c2) == 2  # stays 2; no reset, no re-run
+        n = c2.execute("SELECT COUNT(*) FROM migration_probe_b9f3").fetchone()[0]
+        assert n == 1, "future migration must apply exactly once"
+    finally:
+        c2.close()
+
+
+def test_open_creates_parent_dir_on_fresh_path(tmp_path):
+    """BLOCKER 1 probe: fresh clone has no git-ignored data/; open() must
+    create it instead of failing with 'unable to open database file'."""
+    fresh = tmp_path / "deep" / "nested" / "data" / "state.db"
+    c = db.open(fresh)
+    try:
+        assert fresh.parent.is_dir()
+        assert fresh.exists()
+        assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    finally:
+        c.close()
+
+
 def test_reopen_preserves_rows(tmp_path):
     path = tmp_path / "state.db"
     c1 = db.open(path)
@@ -193,7 +234,13 @@ def test_to_money_and_money_roundtrip():
 
 def test_to_money_rejects_nan_and_inf():
     with pytest.raises(ValueError):
-        db.to_money(float("nan"))
+        db.to_money(Decimal("nan"))  # non-finite Decimal -> is_finite() guard
+    with pytest.raises(ValueError):
+        db.to_money(Decimal("inf"))
+    with pytest.raises(ValueError):
+        db.to_money("nan")  # parses to non-finite Decimal
+    with pytest.raises(ValueError):
+        db.to_money("inf")
     with pytest.raises(ValueError):
         db.to_money("abc")
 
@@ -201,6 +248,15 @@ def test_to_money_rejects_nan_and_inf():
 def test_to_money_never_scientific_notation():
     assert db.to_money(Decimal("1E+3")) == "1000"
     assert db.to_money(Decimal("1E-5")) == "0.00001"
+
+
+def test_to_money_rejects_float_literal():
+    # §11: binaries floats must never reach a money column — 41.20 would be
+    # stored as a 52-digit artifact like '41.20000000000000284217094304040…'
+    with pytest.raises(TypeError):
+        db.to_money(41.20)
+    with pytest.raises(TypeError):
+        db.to_money(0.0)
 
 
 def test_holding_write_stores_decimal_strings(conn):
@@ -410,3 +466,36 @@ def test_depot_snapshot_is_idempotent_replace(conn):
     assert db.depot_snapshot_get(conn) == {"equity_eur": "5100.00"}  # mirror, not history
     ids = conn.execute("SELECT COUNT(*) AS n FROM depot_snapshot").fetchone()["n"]
     assert ids == 1
+
+
+def test_depot_snapshot_rejects_float_values(conn):
+    # §11 contract: floats never reach the mirror — not via to_money and not
+    # via a passthrough branch.
+    with pytest.raises(TypeError):
+        db.depot_snapshot_replace(conn, {"equity_eur": 5000.00}, "t1")
+    assert db.depot_snapshot_get(conn) == {}  # nothing half-written
+
+
+def test_depot_snapshot_rejects_unsupported_type(conn):
+    with pytest.raises(TypeError):
+        db.depot_snapshot_replace(conn, {"equity_eur": {"nested": "dict"}}, "t1")
+    assert db.depot_snapshot_get(conn) == {}
+
+
+def test_depot_snapshot_accepts_decimal_str_none(conn):
+    db.depot_snapshot_replace(
+        conn,
+        {
+            "equity_eur": Decimal("5000.00"),
+            "cash_eur": "1500.00",
+            "as_of": "2026-12-20",  # non-money string -> verbatim
+            "note_eur": None,
+        },
+        "t1",
+    )
+    assert db.depot_snapshot_get(conn) == {
+        "equity_eur": "5000.00",
+        "cash_eur": "1500.00",
+        "as_of": "2026-12-20",
+        "note_eur": "",
+    }
