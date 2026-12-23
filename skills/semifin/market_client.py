@@ -15,6 +15,13 @@ Capital-safety contract (§11):
   candle stores (``data/candles/<symbol>.db``, S04), capped at the 720 most
   recent bars; an empty/missing store returns the structured
   ``{"error": "no data; run ingest"}`` instead of touching yfinance.
+- cadence seam (known debt — S08c/S04 contract owner to resolve):
+  ``candle_path()`` is timeframe-blind, so one per-symbol store can hold
+  both 1d and 1h rows (the S04 schema has no timeframe column). Store
+  reads never claim a single cadence: ``get_history`` output and MoM
+  rows carry ``"timeframes"`` (distinct UTC times-of-day seen, sorted)
+  plus ``"mixed_cadence"`` (true when more than one) so callers see the
+  mixing instead of a silently wrong daily/hourly assumption.
 
 Audit trail: every tool call appends one JSONL line to
 ``logs/tool_calls.jsonl`` via :class:`ToolCallLogger` (ts, tool, args,
@@ -133,10 +140,24 @@ def _dec_str(value: object, field: str, symbol: str) -> str:
 # --- ToolCallLogger — sibling of src.budget.LlmCallLogger (S04b) -----------------
 
 
+def _log_safe(o: Any) -> Any:
+    """Strip Decimal payloads from audit args — JSON, never float leaks."""
+    if isinstance(o, Decimal):
+        return str(o)
+    if isinstance(o, dict):
+        return {k: _log_safe(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_log_safe(v) for v in o]
+    return o
+
+
 class ToolCallLogger:
     """Append-only JSONL audit writer: one line per tool call (§12 [S05]).
 
     Fields: ts, tool, args (JSON-safe, secrets-free), latency_ms, ok.
+    ``args`` is the raw-input echo, str-coerced via ``default=str`` (the
+    ``src.agent._safe_args``/news_client contract): odd non-JSON values
+    (set, datetime, …) must never break the audit line.
     Clock injectable via ``set_clock`` — same fake-clock pattern as
     ``src.budget``.
     """
@@ -173,7 +194,9 @@ class ToolCallLogger:
             "latency_ms": int(latency_ms),
             "ok": bool(ok),
         }
-        self._ensure().write(json.dumps(row, ensure_ascii=False) + "\n")
+        self._ensure().write(
+            json.dumps(_log_safe(row), ensure_ascii=False, default=str) + "\n"
+        )
         self._fh.flush()
 
     def close(self) -> None:
@@ -404,12 +427,15 @@ def _get_history_impl(symbol: str, timeframe: str, limit: int) -> dict[str, Any]
             "error": "no data; run ingest",
         }
     bars.reverse()  # oldest → newest
+    # cadence honesty for the store seam: one store can hold 1d + 1h rows
+    # (no timeframe column in the S04 schema) — tag what was actually read
     return {
         "symbol": allowed_symbol,
         "timeframe": timeframe,
         "bars": bars,
         "count": len(bars),
         "capped": len(bars) == _HISTORY_CAP,
+        **_cadence_tags([b["ts"] for b in bars]),
     }
 
 
@@ -542,6 +568,26 @@ def compare_month_over_month(
 _MIN_BARS_FOR_MOM = 2
 
 
+def _timeframes_of(tss: list[str]) -> set[str]:
+    """Distinct UTC times-of-day (HH:MM) in the given bar timestamps.
+
+    Cadence honesty for the store seam (docstring): ``candle_path()`` is
+    timeframe-blind, so one store may hold 1d *and* 1h rows; the marker
+    exposes what was actually read instead of a silently assumed cadence.
+    """
+    out: set[str] = set()
+    for ts in tss:
+        h, mm, _ = datetime.fromisoformat(ts).strftime("%H:%M:%S").split(":")
+        out.add(f"{h}:{mm}")
+    return out
+
+
+def _cadence_tags(tss: list[str]) -> dict[str, Any]:
+    """Store-mixing marker: ``timeframes`` list + ``mixed_cadence`` flag."""
+    tfs = sorted(_timeframes_of(tss))
+    return {"timeframes": tfs, "mixed_cadence": len(tfs) > 1}
+
+
 def _mom_row(symbol: str) -> dict[str, Any]:
     path = candle_path(CANDLES_DIR, symbol)
     if not path.exists():
@@ -568,11 +614,13 @@ def _mom_row(symbol: str) -> dict[str, Any]:
     a = _to_decimal(latest_close, "close", symbol)
     b = _to_decimal(prev_close, "close", symbol)
     if b == 0:
-        return {"error": "no data; run ingest"}
+        # invalid data, not missing data — a distinct tag for callers
+        return {"error": "invalid data: zero close"}
     return {
         "last_ts": latest_ts,
         "last_close": _dec_str(a, "close", symbol),
         "prev_ts": prev_ts,
         "prev_close": _dec_str(b, "close", symbol),
         "pct_change": str((a / b - 1).quantize(Decimal("0.0001"))),
+        **_cadence_tags([ts for ts, _ in pairs]),
     }

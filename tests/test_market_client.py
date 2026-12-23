@@ -236,7 +236,9 @@ def test_get_quote_attr_shaped_fast_info_also_works(
     assert q["market_state"] == "CLOSED"
 
 
-def test_get_quote_nan_rejected_at_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_get_quote_nan_rejected_at_boundary(
+    env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """NaN/Inf payloads are poison (S04-review pattern): ValueError, no quote."""
     stub_yfinance_dict_fi(monkeypatch, {"lastPrice": float("nan")})
     with pytest.raises(ValueError, match="non-finite"):
@@ -244,6 +246,8 @@ def test_get_quote_nan_rejected_at_boundary(monkeypatch: pytest.MonkeyPatch) -> 
     stub_yfinance_dict_fi(monkeypatch, {"lastPrice": float("inf")})
     with pytest.raises(ValueError, match="non-finite"):
         mc.get_quote("INTC")
+    lines = audit_lines(env)
+    assert len(lines) == 2 and all(x["ok"] is False for x in lines)
 
 
 def test_get_quote_missing_price_returns_structured_error(
@@ -344,7 +348,7 @@ def test_get_fx_rate_single_decimal_row(
 
 
 def test_get_fx_rate_falls_back_to_previous_close(
-    monkeypatch: pytest.MonkeyPatch,
+    env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Weekend/illiquid feeds: last_price missing → previousClose serves."""
     stub_yfinance_dict_fi(monkeypatch, {"previousClose": 1.05})
@@ -353,7 +357,7 @@ def test_get_fx_rate_falls_back_to_previous_close(
 
 
 def test_get_fx_rate_failure_is_structured(
-    monkeypatch: pytest.MonkeyPatch,
+    env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     stub_yfinance_dict_fi(monkeypatch, {"unrelated": True})
     out = mc.get_fx_rate("EURUSD=X")
@@ -383,7 +387,9 @@ def test_get_profile_static_company_info(
     assert Decimal(out["market_cap"]) == Decimal("132500000000")
 
 
-def test_get_profile_tolerates_sparse_info(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_get_profile_tolerates_sparse_info(
+    env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stub_yfinance_dict_fi(monkeypatch, {"_info": {"shortName": "INFINEON"}})
     out = mc.get_profile("IFX.DE")
     assert out["name"] == "INFINEON"  # shortName fallback
@@ -486,7 +492,9 @@ def test_compare_month_over_month_done_check(env: Path) -> None:
     assert "e" not in rows["IFX.DE"]["last_close"].lower()
 
 
-def test_compare_month_over_month_mixed_symbols(env: Path) -> None:
+def test_compare_month_over_month_mixed_symbols(
+    env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """One covered, one uncovered symbol: row errors don't sink the rest."""
     base = datetime(2026, 10, 1, tzinfo=UTC)
     bars = [
@@ -494,15 +502,10 @@ def test_compare_month_over_month_mixed_symbols(env: Path) -> None:
         for i in range(40)
     ]
     write_bars(env, "IFX.DE", bars)
+    monkeypatch.setitem(sys.modules, "yfinance", None)  # import would explode
     out = mc.compare_month_over_month(["IFX.DE", "INTC"])
     assert "error" not in out["rows"]["IFX.DE"]
     assert out["rows"]["INTC"]["error"] == "no data; run ingest"
-    # store-only: an absent yfinance stub cannot break the read path
-    monkeypatch_absent_yf()
-
-
-def monkeypatch_absent_yf() -> None:
-    sys.modules.pop("yfinance", None)  # yfinance import would fail if touched
 
 
 def test_compare_month_over_month_rejects_outside_allowlist(env: Path) -> None:
@@ -511,3 +514,87 @@ def test_compare_month_over_month_rejects_outside_allowlist(env: Path) -> None:
     with pytest.raises(ValueError, match="not in config allowlist"):
         mc.compare_month_over_month("GBPUSD=X")
     assert audit_lines(env)[-1]["ok"] is False  # the rejected call is audited
+
+
+# --- review round: cadence markers, zero-close tag, audit json safety ---------------
+
+
+def test_mom_rows_carry_cadence_marker_single_cadence(env: Path) -> None:
+    """One distinct time-of-day → ``mixed_cadence`` False, timeframes listed."""
+    base = datetime(2026, 10, 1, tzinfo=UTC)
+    bars = [
+        ((base + timedelta(days=i)).isoformat(), "40", "41", "39", str(Decimal("40") + i), 5)
+        for i in range(40)
+    ]
+    write_bars(env, "IFX.DE", bars)
+    row = mc.compare_month_over_month(["IFX.DE"])["rows"]["IFX.DE"]
+    # daily bars at 00:00 UTC — a single cadence was read, and it is said
+    assert row["timeframes"] == ["00:00"]
+    assert row["mixed_cadence"] is False
+    assert Decimal(row["pct_change"]) == (Decimal("79") / Decimal("49") - 1).quantize(_Q)
+
+
+def test_mom_rows_flag_mixed_cadence_store(env: Path) -> None:
+    """A store mixing 1d and 1h rows (S04 seam) must say so — never lie."""
+    bars = [
+        ("2026-10-01T00:00:00+00:00", "40", "41", "39", "40.5", 5),
+        ("2026-11-14T00:00:00+00:00", "44", "45", "43", "44.5", 5),
+        ("2026-11-15T00:00:00+00:00", "44", "45", "43", "45.0", 5),
+        ("2026-11-15T04:00:00+00:00", "45", "46", "44", "45.5", 5),  # hourly row
+        ("2026-11-15T05:00:00+00:00", "45", "46", "44", "46.0", 5),  # hourly row
+    ]
+    write_bars(env, "IFX.DE", bars)
+    row = mc.compare_month_over_month(["IFX.DE"])["rows"]["IFX.DE"]
+    assert row["mixed_cadence"] is True  # the silent-mixing seam made loud
+    assert row["timeframes"] == ["00:00", "04:00", "05:00"]
+    # MoM math stays decimal-correct on the mixed store
+    assert Decimal(row["pct_change"]) == (Decimal("46") / Decimal("40.5") - 1).quantize(_Q)
+    # no floats in the payload
+    assert "e" not in row["pct_change"].lower() and "." in row["pct_change"]
+
+
+def test_get_history_flags_mixed_cadence_store(env: Path) -> None:
+    """get_history tags the cadences of the bars it actually returned."""
+    bars = [
+        ("2026-10-01T00:00:00+00:00", "40", "41", "39", "40.5", 5),
+        ("2026-10-02T00:00:00+00:00", "40", "41", "39", "40.7", 5),
+        ("2026-10-02T04:00:00+00:00", "40", "41", "39", "40.8", 5),
+    ]
+    write_bars(env, "MXL", bars)
+    out = mc.get_history("MXL")
+    assert out["mixed_cadence"] is True
+    assert out["timeframes"] == ["00:00", "04:00"]
+    single = mc.get_history("MXL", limit=1)
+    assert single["mixed_cadence"] is False  # only the newest bar served
+    assert single["timeframes"] == ["04:00"]
+    assert single["count"] == 1
+
+
+def test_mom_zero_close_is_invalid_data_not_no_data(env: Path) -> None:
+    """Zero prev close is a distinct 'invalid data' row error — not ingest."""
+    bars = [
+        ("2026-11-14T00:00:00+00:00", "0", "0", "0", "0", 5),
+        ("2026-11-15T00:00:00+00:00", "9", "10", "8", "9.5", 5),
+        ("2026-11-16T00:00:00+00:00", "9", "10", "8", "9.8", 5),
+    ]
+    write_bars(env, "INTC", bars)
+    row = mc.compare_month_over_month(["INTC"])["rows"]["INTC"]
+    assert row == {"error": "invalid data: zero close"}
+    # absent-store keeps the established tag
+    assert mc.compare_month_over_month(["IFX.DE"])["rows"]["IFX.DE"] == {
+        "error": "no data; run ingest"
+    }
+
+
+def test_tool_call_logger_log_survives_odd_arg_values(env: Path) -> None:
+    """Audit line never breaks on non-JSON args (set/datetime) — str-coerced."""
+    p = env / "logs" / "tool_calls.jsonl"
+    logger = mc.ToolCallLogger(p)
+    odd = datetime(2026, 3, 4, tzinfo=UTC)
+    logger.log("get_quote", {"symbols": {"IFX.DE", "INTC"}, "at": odd}, 3, True)
+    logger.close()
+    line = json.loads(p.read_text(encoding="utf-8").splitlines()[-1])
+    # raw-input echo: set → str, datetime → str; line parsed, nothing raised
+    assert line["ok"] is True and line["latency_ms"] == 3
+    assert line["args"]["at"] == str(odd)  # default=str coercion
+    assert "IFX.DE" in line["args"]["symbols"]
