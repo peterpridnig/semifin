@@ -41,6 +41,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Final
 
+from src.db import kv_set
 from src.schemas import DepotState
 
 __all__ = [
@@ -278,10 +279,37 @@ def _cfg_int(raw: dict[str, Any], key: str) -> int:
     return int(d)
 
 
+def _cfg_str(raw: dict[str, Any], key: str, default: str) -> str:
+    """String config scalar (e.g. the R7 "HH:MM" window bounds — quoted in
+    risk.yaml: unquoted ``22:00`` parses as sexagesimal int 1320)."""
+    value = raw.get(key, default)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(
+            f"risk.yaml: {key}={value!r} must be a quoted string (e.g."
+            f' "{default}")'
+        )
+    return value.strip()
+
+
+def _cfg_bool(raw: dict[str, Any], key: str) -> bool:
+    """Strict ack-flag parse: only a real YAML bool or the exact strings
+    "true"/"false" (case-insensitive); anything else is a load-time error —
+    a quoted "false" must never silently become True."""
+    value = raw.get(key, False)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    raise ValueError(
+        f"risk.yaml: {key}={value!r} must be a bool(true/false) or the exact"
+        ' strings "true"/"false"'
+    )
+
+
 def load_risk_config(path: Path | str | None = None) -> dict[str, Any]:
     """Load config/risk.yaml (user-owned §8.2 limits; missing file ⇒ defaults).
 
-    Returns a plain dict of Decimal/int scalars — never floats (§11).
+    Returns a plain dict of Decimal/int/str scalars — never floats (§11).
     """
     import yaml  # lazy: only gate callers need it
 
@@ -299,7 +327,9 @@ def load_risk_config(path: Path | str | None = None) -> dict[str, Any]:
             cfg[key] = _cfg_decimal(raw, key)
         else:
             cfg[key] = _cfg_int(raw, key)
-    cfg["risk_allow_loosen"] = bool(raw.get("risk_allow_loosen", False))
+    cfg["r7_off_hours_start"] = _cfg_str(raw, "r7_off_hours_start", "22:00")
+    cfg["r7_off_hours_end"] = _cfg_str(raw, "r7_off_hours_end", "07:00")
+    cfg["risk_allow_loosen"] = _cfg_bool(raw, "risk_allow_loosen")
     return cfg
 
 
@@ -364,13 +394,14 @@ def _safe_query(conn: sqlite3.Connection | None, sql: str,
 
 def _upsert_kv(conn: sqlite3.Connection | None, key: str, value: str) -> None:
     """Single sanctioned gate write: the kv pause/cooldown rows (never depot
-    tables; §7.2 keeps holdings user-only and depot_snapshot loader-only)."""
+    tables; §7.2 keeps holdings user-only and depot_snapshot loader-only).
+
+    Routed through ``db.kv_set`` so the write honors the shared-connection
+    ``_WRITE_LOCK`` (supervisor context serializes gate calls, §6)."""
     if conn is None:
         return
     with suppress(sqlite3.Error):
-        conn.execute(
-            "INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", (key, value)
-        )  # never break the gate on a kv write failure
+        kv_set(conn, key, value)  # never break the gate on a kv write failure
 
 
 def _stored_reference(conn: sqlite3.Connection | None) -> Decimal | None:
@@ -623,7 +654,7 @@ def check(
     results.append(_rule_r5(db_conn, symbol, risk_cfg, now))
     results.append(_rule_r6(is_buy, is_sell, symbol, db_conn, risk_cfg, now, events))
     results.append(_rule_r7(proposal_like, risk_cfg, now))
-    results.append(_rule_r8(proposal_like, symbol, depot_state))
+    results.append(_rule_r8(proposal_like, symbol, depot_state, risk_cfg))
     results.append(_rule_killswitch(is_buy, db_conn, risk_cfg, depot_state, now))
     return results
 
@@ -631,42 +662,60 @@ def check(
 # --- R1: max exposure per proposal -----------------------------------------------
 
 
+def _r1_basis(
+    proposal_symbol: str, risk_cfg: dict[str, Any], depot: DepotState
+) -> Decimal:
+    """§8.1 free-capital basis for the R1 cap: cash + the market value of
+    that symbol's current position (qty × avg price). A missing position
+    falls back to cash-only (avg price is always present on a
+    DepotPosition, so there is no unpriced-position case in practice)."""
+    return _free_capital(depot) + _position_value(depot, proposal_symbol)
+
+
 def _rule_r1(
     proposal_like: object, risk_cfg: dict[str, Any], depot: DepotState
 ) -> GateResult:
     rid = "R1"
+    if _action_str(proposal_like) != "BUY":  # §8.1: R1 caps buys — SELL/HOLD
+        return GateResult(  # sizing derives from exit size, not this cap
+            True, rid, ACTION_PASS,
+            f"not a BUY — §8.1 exposure cap not applied"
+            f" ({_symbol_str(proposal_like)})",
+        )
+    symbol = _symbol_str(proposal_like)
     size = parse_level(_field(proposal_like, "size_hint"))
     cap = _require(risk_cfg, "r1_max_proposal_pct")
     if depot.stale:  # §7.2: stale depot ⇒ percentage caps at half their limits
         cap = cap * Decimal("0.5")
-    free = _free_capital(depot)
+    free = _r1_basis(symbol, risk_cfg, depot)
     limit = free * cap
     if size is None:
         # Deterministic fallback (§7.2): capital_pct of last-known cash.
         floor = parse_level(risk_cfg.get("capital_pct")) or Decimal(
             str(_DEFAULTS["capital_pct"])
         )
-        implied = free * floor
+        implied = _free_capital(depot) * floor
         if implied <= limit:
             return GateResult(
                 True, rid, ACTION_PASS,
-                f"no size_hint — capital_pct floor {implied} within cap {limit}",
+                f"no size_hint — capital_pct floor {implied} within cap"
+                f" {limit}",
             )
         return GateResult(
             False, rid, ACTION_TRIM,
-            f"capital_pct floor {implied} exceeds cap {limit} (free {free})"
+            f"capital_pct floor {implied} exceeds cap {limit} (basis {free})"
             f" — trim to {limit}",
         )
     if size <= limit:
         return GateResult(
             True, rid, ACTION_PASS,
             f"size_hint {size} within cap {limit}"
-            f" ({cap * 100}% of free capital {free})",
+            f" ({cap * 100}% of §8.1 basis {free} = cash + position MV)",
         )
     return GateResult(
         False, rid, ACTION_TRIM,
-        f"size_hint {size} exceeds cap {limit} ({cap * 100}% of free capital"
-        f" {free}) — trim to {limit}",
+        f"size_hint {size} exceeds cap {limit} ({cap * 100}% of §8.1 basis"
+        f" {free} = cash + position MV) — trim to {limit}",
     )
 
 
@@ -880,7 +929,8 @@ def _rule_r7(
 
 
 def _rule_r8(
-    proposal_like: object, symbol: str, depot: DepotState
+    proposal_like: object, symbol: str, depot: DepotState,
+    risk_cfg: dict[str, Any],
 ) -> GateResult:
     rid = "R8"
     if _action_str(proposal_like) != "BUY":
@@ -894,17 +944,22 @@ def _rule_r8(
         )
     size = parse_level(_field(proposal_like, "size_hint"))
     equity = _equity(depot)
+    # Boundary: warning fires strictly above the configured cap (`>` not
+    # `>=`) — exactly-at-cap counts as within add caps.
+    add_cap_pct = _require(risk_cfg, "r2_max_symbol_pct")
     add_value = (size if size is not None else Decimal("0")) + pos.qty * pos.avg_price
     share = (add_value / equity) if equity > 0 else Decimal("1")
-    if share > Decimal("0.30"):  # §8.1: well above avg-price-driven add caps
+    if share > add_cap_pct:
         return GateResult(
             False, rid, ACTION_WARN,
             f"existing {pos.qty} @ {pos.avg_price} plus proposed add reaches"
-            f" {share * 100}% of equity (>30%) — double-buy warning, not a veto",
+            f" {share * 100}% of equity (>{add_cap_pct * 100}%)"
+            " — double-buy warning, not a veto",
         )
     return GateResult(
         True, rid, ACTION_PASS,
-        f"post-BUY {symbol} share {share * 100}% of equity within add caps",
+        f"post-BUY {symbol} share {share * 100}% of equity within add caps"
+        f" ({add_cap_pct * 100}%)",
     )
 
 

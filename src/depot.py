@@ -388,11 +388,18 @@ def load_depot_state(
     read-only ``depot_snapshot`` table via ``db.depot_snapshot_replace``
     (§5.3); ``holdings`` is never written. Pass ``mirror=False`` for pure
     in-memory use.
+
+    Threading: the mirror write goes through ``db.tx`` (BEGIN IMMEDIATE —
+    single-writer design, runtime plan §6); call this loader from the
+    supervisor thread only, never from agent worker threads.
     """
     cfg = load_depot_yaml(depot_path)
     rows = holdings_list(conn) if conn is not None else []
     state = build_depot_state(cfg, rows, now=now)
     if mirror and conn is not None:
+        # Supervisor thread only: tx() takes the single-writer IMMEDIATE
+        # transaction without the shared-connection _WRITE_LOCK (§6 single
+        # writer; S08/S08d call sites are supervisor context).
         mirror_snapshot(conn, state)
     return state
 

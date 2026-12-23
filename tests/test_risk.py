@@ -68,23 +68,63 @@ def _ok_buy(
     return base
 
 
-# --- R1: max exposure per proposal -------------------------------------------------------
+# --- R1: max exposure per proposal (BUY-only, §8.1 basis) --------------------------------
 
 
 def test_r1_veto_or_trim_and_pass(depot_state: DepotState, cfg: object) -> None:
     over = _results(_ok_buy(size="1500"), cfg, depot_state)["R1"]
     assert over.ok is False
     assert over.action == "trim"
-    assert "150" in over.message  # trim target = 10% · 1500 free capital
+    assert "trim" in over.message
     within = _results(_ok_buy(size="100"), cfg, depot_state)["R1"]
     assert within.ok is True
     assert within.action == "pass"
 
 
+def test_r1_sell_not_capped(cfg: object, depot_state: DepotState) -> None:
+    # Full-position de-risk (§8.1: SELL sizing = exit of current position)
+    # must NOT be trimmed by R1 — review FIX-1 repro was 150 → 50.
+    res = _results(
+        {"symbol": "IFX.DE", "action": "SELL", "size_hint": "2060"},
+        cfg, depot_state,
+    )["R1"]
+    assert res.ok is True
+    assert res.action == "pass"
+    assert "trim" not in res.message.lower()
+    res_hold = _results({"symbol": "IFX.DE", "action": "HOLD"}, cfg,
+                        depot_state)["R1"]
+    assert res_hold.ok is True
+
+
+def test_r1_buy_uses_sha81_basis_cash_plus_position_mv(
+    depot_state: DepotState, cfg: object
+) -> None:
+    # §8.1: free capital = cash + market value of that symbol's position.
+    # IFX.DE basis = 1500 cash + 2060 MV = 3560 ⇒ 10% cap = 356 — a BUY of
+    # 350 passes on the §8.1 basis but would have been trimmed on cash-only
+    # (cap 150).
+    res = _results(_ok_buy(size="350"), cfg, depot_state)["R1"]
+    assert res.ok is True
+    assert "3560" in res.message  # basis surfaced for auditability
+
+
+def test_r1_symbol_without_position_falls_back_cash_only(
+    depot_state: DepotState, cfg: object
+) -> None:
+    # MXL never appears in §7.2 depot positions ⇒ basis = cash-only 1500.
+    res = _results(_ok_buy(size="200", symbol="MXL"), cfg, depot_state)["R1"]
+    assert res.ok is False  # 200 > 150 (cash-only cap)
+    res_within = _results(_ok_buy(size="120", symbol="MXL"), cfg, depot_state)["R1"]
+    assert res_within.ok is True
+
+
 def test_r1_stale_depot_halves_cap(depot_state: DepotState, cfg: object) -> None:
     stale = depot_state.model_copy(update={"stale": True})
-    res = _results(_ok_buy(size="100"), cfg, stale)["R1"]
-    assert res.ok is False  # 100 > 75 (halved cap) ⇒ trim
+    res = _results(_ok_buy(size="180"), cfg, stale)["R1"]
+    assert res.ok is False  # 180 > 178 (5% × basis 3560 = cash + 2060 MV)
+    assert res.action == "trim"
+    within = _results(_ok_buy(size="170"), cfg, stale)["R1"]
+    assert within.ok is True
 
 
 def test_r1_garbage_parse_passes_as_capital_floor(
@@ -489,3 +529,102 @@ def test_killswitch_survives_broken_snapshot_rows(
     )
     res = _results(_ok_buy(), cfg, depot_state, conn)["KS"]
     assert res.ok is True  # unparseable mirror rows are skipped, not fatal
+
+
+# --- loader strictness: r7 window strings + loosen ack flag (review fixes) --------------
+
+
+def test_r7_user_set_window_flows_through_loader(
+    depot_state: DepotState,
+    tmp_path: Path,
+) -> None:
+    cfg_path = tmp_path / "risk_window.yaml"
+    cfg_path.write_text(
+        'r7_off_hours_start: "14:00"\n'
+        'r7_off_hours_end: "15:00"\n',
+        encoding="utf-8",
+    )
+    cfg_v = risk.load_risk_config(cfg_path)
+    assert cfg_v["r7_off_hours_start"] == "14:00"
+    # 14:30 UTC ⇒ 15:30 CET — outside [14:00, 15:00] ⇒ pass. A user window
+    # must actually drive the rule (was: silently dropped, always defaults).
+    inside = _results(
+        _ok_buy(size="100"), cfg_v, depot_state,
+        now=datetime(2026, 12, 22, 13, 30, tzinfo=UTC),  # 14:30 CET
+    )["R7"]
+    assert inside.ok is False and inside.action == "trim"
+
+
+def test_r7_unquoted_window_rejected_at_load(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "risk_bad_window.yaml"
+    cfg_path.write_text("r7_off_hours_start: 22:00\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="must be a quoted string"):
+        risk.load_risk_config(cfg_path)
+
+
+def test_r7_loader_defaults_when_keys_absent(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "risk_minimal.yaml"
+    cfg_path.write_text("r3b_max_new_per_day: 3\n", encoding="utf-8")
+    cfg_v = risk.load_risk_config(cfg_path)
+    assert cfg_v["r7_off_hours_start"] == "22:00"
+    assert cfg_v["r7_off_hours_end"] == "07:00"
+
+
+def test_r8_reads_configured_cap_not_hardcoded_030(
+    depot_state: DepotState,
+) -> None:
+    cfg_v = dict(risk.load_risk_config(RISK_CFG_PATH))
+    cfg_v["r2_max_symbol_pct"] = Decimal("0.10")
+    # IFX.DE: 2060 + 100 size = 2160/6970 ≈ 31% ⇒ warn under 10% cap…
+    # but also > 30% — isolate with a small add: 2060 + 20 = 2080/6970 =
+    # 29.84% — above 10% ⇒ warn; below 30% ⇒ would NOT warn when hardcoded.
+    res = _results(_ok_buy(size="20"), cfg_v, depot_state)["R8"]
+    assert res.ok is False
+    assert res.action == "warn"
+    # Same add with the shipped 30% cap ⇒ no warning.
+    res_default = _results(_ok_buy(size="20"),
+                           risk.load_risk_config(RISK_CFG_PATH),
+                           depot_state)["R8"]
+    assert res_default.ok is True
+
+
+def test_r8_boundary_at_cap_is_pass(depot_state: DepotState) -> None:
+    # Exactly-at-cap counts as within add caps (`>` strictly), documented.
+    cfg_v = dict(risk.load_risk_config(RISK_CFG_PATH))
+    cfg_v["r2_max_symbol_pct"] = Decimal("0.30")
+    # post-BUY share exactly 30%: (2060 + x)/6970 = 0.30 ⇒ x = 31.00
+    res = _results(_ok_buy(size="31"), cfg_v, depot_state)["R8"]
+    assert res.ok is True
+
+
+def test_loosen_ack_strict_parse(tmp_path: Path) -> None:
+    good = tmp_path / "risk_ack_true.yaml"
+    good.write_text("risk_allow_loosen: true\n", encoding="utf-8")
+    assert risk.load_risk_config(good)["risk_allow_loosen"] is True
+    quoted_false = tmp_path / "risk_ack_quoted.yaml"
+    quoted_false.write_text('risk_allow_loosen: "false"\n', encoding="utf-8")
+    assert risk.load_risk_config(quoted_false)["risk_allow_loosen"] is False
+    quoted_true = tmp_path / "risk_ack_quoted_true.yaml"
+    quoted_true.write_text('risk_allow_loosen: "true"\n', encoding="utf-8")
+    assert risk.load_risk_config(quoted_true)["risk_allow_loosen"] is True
+    garbage = tmp_path / "risk_ack_garbage.yaml"
+    garbage.write_text("risk_allow_loosen: 3\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="risk_allow_loosen"):
+        risk.load_risk_config(garbage)
+
+
+def test_kv_write_routes_through_locked_kv_set(
+    conn: sqlite3.Connection, depot_state: DepotState, cfg: object
+) -> None:
+    # FIX-5a regression: gate kv writes go through db.kv_set (WRITE_LOCK) —
+    # monkeypatch db.kv_set itself and assert the gate reaches it.
+    calls: list[tuple[str, str]] = []
+    captured = conn  # same connection; assert the row lands via kv_set
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            risk, "kv_set",
+            lambda c, k, v: calls.append((k, v)) or captured,
+        )
+        risk._set_killswitch_until(captured, "2026-12-22T16:00:00+00:00")
+    assert calls, "gate kv write bypassed db.kv_set"
+    assert calls[0][0] == "depot_killswitch_until"
