@@ -47,7 +47,8 @@ fx:
   USD: EURUSD=X # required for INTC/MXL
   CHF: EURCHF=X # required if AMS.SW (SIX, CHF) stays the feed
 
-# per-exchange open/close hours (§4.1, MARK calendar gating, all local tz)
+# per-exchange open/close hours (§4.1, MARK calendar gating, all local tz;
+# half_days/holidays lists are user-editable — none shipped by default)
 calendar:
   XETRA:
     open: "09:00"
@@ -58,3 +59,10 @@ calendar:
   SIX:
     open: "09:00"
     close: "17:30"
+
+# §6.3 manual overrides — per-agent enable flag (e.g. disable SECTOR on tight
+# weeks; agents absent here default to enabled) and the named budget preset
+# (S04b, e.g. "weekly15"). budget_preset omitted ⇒ full mode.
+enabled:
+  NEWS: true
+  SECTOR: true
