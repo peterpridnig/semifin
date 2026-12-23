@@ -23,7 +23,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S08b | Sector analyst agent | gate✓ 357 (review pending) | lane/agents-sector · ☑ | 344e2d5 (merged 580b76a) |
 | S09 | Merge barrier + proposal builder | ☐ | lane/builder | — |
 | S10 | `scripts/agent.py` CLI | ☐ | lane/clients | — |
-| S11 | OpenPaw push hop | ☐ | lane/clients | — |
+| S11 | OpenPaw push hop | gate✓ 371 (review pending) | lane/clients · ☑ | (fill on merge) |
 | S10b | `screen_candidates()` tool | ☐ | lane/scout | — |
 | S10c | Scout agent + CandidateBrief | ☐ | lane/scout | — |
 | S12 | Supervisor core | ☐ | lane/orch | — |
@@ -55,3 +55,8 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   (S05–S08d all merged).**
 - 2026-12-23 — token meter last reading 43.8% weekly (19:20, glm-5.3-flash
   6,201 req); next warn level 48.3%.
+- 2026-12-23 — S11 done on lane/clients: kraken `openpaw_chat.py` (port,
+  interactive chat) + `openpaw_send.py` reworked as §5.2 push hop (fixed
+  prompt + data envelope, `--dry-run`, pure `decide_push` fire discipline,
+  tunnel_factory injectable) + `docs/openpaw-chat.md` + 14 tests; gate 371
+  green.
