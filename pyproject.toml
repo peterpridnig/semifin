@@ -1,0 +1,10 @@
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "A", "PYI", "RUF", "SIM", "TRY", "PL", "RUF100"]
+# TRY003: contract-breach messages are long single-strings; TRY004: ValueError
+# is deliberate inside pydantic validators (surfaces as ValidationError).
+ignore = ["TRY003", "TRY004"]
+[tool.ruff.lint.pylint]
+max-args = 8
