@@ -21,8 +21,8 @@ r4_stop_max_pct: 0.02 # stop no higher than entry +2%
 r5_cooldown_hours: 4 # per-symbol SELL de-risk cooldown
 r6_earnings_buffer_hours: 12 # BUY/SELL suppressed from T−12h to first brief
 r6_macro_window_minutes: 60 # macro events (Fed/CPI): ±60 min
-r7_off_hours_start: "22:00" # CET window start, size × 0.5
-r7_off_hours_end: "07:00" # CET window end
+r7_off_hours_start: "22:00" # CET window start, size × 0.5 (QUOTED — unquoted 22:00 parses as int 1320 and is rejected at load)
+r7_off_hours_end: "07:00" # CET window end (QUOTED — same load-time string check)
 r7_off_hours_factor: 0.5
 killswitch_drawdown_pct: -0.05 # ≥ −5% vs depot_snapshot reference ⇒ BUY pause
 killswitch_pause_hours: 12 # 12h BUY lockout via kv depot_killswitch_until
