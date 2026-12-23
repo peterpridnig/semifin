@@ -18,9 +18,9 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S06 | `news_client.py` tools | gate✓+review✓ (fixes merged 7da375a) | lane/client-news · ☑ | d7fa50c / 7da375a |
 | S07 | Market-analyst fleet + base agent | gate✓+review✓ (fixes 1e3c8d0: TOCTOU + 2-strike rejects) | master (integrator, wave B2 base) · ☑ | aaad06d / 1e3c8d0 |
 | S08c | Depot + risk modules | gate✓+review✓ (fixes merged aae718f) | lane/depot-risk · ☑ | 01c306e / aae718f |
-| S08 | News analyst agent | gate✓ 350 (review pending) | lane/agents-news · ☑ | 929e557 (merged) |
-| S08d | `depot_client.py` read-only context | gate✓ 343 (review pending) | lane/agents · ☑ | f334105 (merged) |
-| S08b | Sector analyst agent | gate✓ 357 (review pending) | lane/agents-sector · ☑ | 344e2d5 (merged 580b76a) |
+| S08 | News analyst agent | gate✓ 350 review✓ (3 cosmetic nits) | lane/agents-news · ☑ | 929e557 (merged) |
+| S08d | `depot_client.py` read-only context | gate✓ 343 review✓ | lane/agents · ☑ | f334105 (merged) |
+| S08b | Sector analyst agent | gate✓ 357 review✓ (fx-rate nit) | lane/agents-sector · ☑ | 344e2d5 (merged 580b76a) |
 | S09 | Merge barrier + proposal builder | gate✓ 390 (review pending) | lane/builder · ☑ | 0edd3a8 / merged 78337b5 |
 | S10 | `scripts/agent.py` CLI | ☐ | lane/clients | — |
 | S11 | OpenPaw push hop | gate✓ 371 (review pending) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
@@ -72,3 +72,5 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 >>>>>>> lane/builder- 2026-12-23 — S09 done on lane/builder: decision builder + renderer +
   propose CLI (33 new tests, gate 390 green, ruff/black clean); merged
   78337b5.
+
+- 2026-12-23 22:30 — B2 code review: all three merge-safe (29/29 sub-tests pass; no float money, guard-first verified, mirror=False verified, no extra db writes). Nits deferred to post-M3 cleanup: dead `except BudgetCutError` clauses in run_brief_async, hardcoded model ids bypass models.tierA/tierB, empty-string fx rows in sector prompt, ToolCallLogger fd per call.
