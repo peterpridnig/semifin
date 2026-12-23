@@ -37,3 +37,11 @@ max-args = 8
 "tests/test_candles.py" = ["PLC0415"]
 "tests/*" = ["PLR2004", "E501", "RUF001", "RUF002", "RUF003", "RUF043"]
 "conftest.py" = ["E402"]
+
+# S11 OpenPaw clients: ported kraken scripts kept verbatim by design
+# (chat interactive loop branches, one-shot try/except pass, magic hour
+# window from the §5.2 spec); E501: verbatim §5.2 prose lines.
+"scripts/openpaw_chat.py" = [
+    "PLR0912", "PLR0915", "PLW0603", "E501", "UP041",
+]
+"scripts/openpaw_send.py" = ["E501", "PLR2004", "SIM105"]
