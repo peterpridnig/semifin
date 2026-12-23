@@ -25,7 +25,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S10 | `scripts/agent.py` CLI | gate✓ 436 (review pending) | lane/clients2 · ☑ | d21e913 (merged) |
 | S11 | OpenPaw push hop | gate✓ 371 (review pending) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
 | S10b | `screen_candidates()` tool | gate✓ 374 (review pending) | lane/scout · ☑ | 571537a / merged c8b1cf8 |
-| S10c | Scout agent + CandidateBrief | gate✓ 444 (review pending) | lane/scout2 · ☑ | (fill on merge) |
+| S10c | Scout agent + CandidateBrief | gate✓ 444 (review pending) | lane/scout2 · ☑ | 807410d (merged) |
 | S12 | Supervisor core | ☐ | lane/orch | — |
 | S12b | Runtime-watchlist dynamics | ☐ | lane/orch | — |
 | S13 | Proposal tracking CLI | ☐ | lane/tracker | — |
