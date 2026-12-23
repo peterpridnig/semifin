@@ -12,6 +12,8 @@ from src.schemas import (
     NewsBrief,
     Proposal,
     SectorBrief,
+    find_injection,
+    normalize_for_screening,
     parse_brief,
 )
 
@@ -21,6 +23,8 @@ __all__ = [
     "NewsBrief",
     "Proposal",
     "SectorBrief",
+    "find_injection",
+    "normalize_for_screening",
     "parse_brief",
 ]
 
