@@ -22,7 +22,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S08d | `depot_client.py` read-only context | gate✓ 343 review✓ | lane/agents · ☑ | f334105 (merged) |
 | S08b | Sector analyst agent | gate✓ 357 review✓ (fx-rate nit) | lane/agents-sector · ☑ | 344e2d5 (merged 580b76a) |
 | S09 | Merge barrier + proposal builder | gate✓ 390 (review pending) | lane/builder · ☑ | 0edd3a8 / merged 78337b5 |
-| S10 | `scripts/agent.py` CLI | gate✓ 436 (review pending) | lane/clients2 · ☑ | (fill on merge) |
+| S10 | `scripts/agent.py` CLI | gate✓ 436 (review pending) | lane/clients2 · ☑ | d21e913 (merged) |
 | S11 | OpenPaw push hop | gate✓ 371 (review pending) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
 | S10b | `screen_candidates()` tool | gate✓ 374 (review pending) | lane/scout · ☑ | 571537a / merged c8b1cf8 |
 | S10c | Scout agent + CandidateBrief | ☐ | lane/scout | — |
