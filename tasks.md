@@ -86,3 +86,12 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 - 2026-12-23 22:35 — Stage-C code review: S10b, S10, S10c merge-safe; S09 + S11 fix-needed. Findings: F1 propose --symbol used another symbol's market brief (brief_latest lacks symbol filter — CRITICAL), F2 openpaw_send decide_push never wired into main() (caps unenforced), F3 R3 auto-supersede never applied (open rows accumulate), F4 cash-cap basis mixes currencies in size_hint. Fix lane lane/fix-c1 (.wt/fix) dispatched.
 
 - 2026-12-23 22:55 — Fix lane merged (083fb47 → merge): F1 symbol-filter for market briefs (brief_list_rows), F2 decide_push wired into openpaw_send main with kv fire discipline + fail-open, F3 supersede_open_proposals after write, F4 base-currency free-capital basis + buy:fx-missing-cash flag. 16 new tests. Master gate 475 passed, ruff clean. Pushed.
+
+- 2026-12-23 23:10 — M3 EXIT DEMO (§12) 7/7 PASS, no repo pollution (all artifacts in tmp/results cleaned):
+  1. fake-brief end-to-end via real CLI: exactly 1 proposal file IFX.DE BUY; score 0.720 (0.5·0.9+0.3·0.6+0.2·0.9·0.5); MXL/AMS/INTC HOLD 0.090 (sector portfolio-wide); weights 0.5/0.3/0.2; gates 45/90/180min verified.
+  2. stale-only run ⇒ skip note, no file (§12 skip row).
+  3. mixed stale/fresh: fresh market scores, stale-news flag in report.
+  4. HOLD-only cycle ⇒ no files, one cycle-<ts>.txt one-liner.
+  5. re-run ⇒ auto-supersede (1 open row, 1 superseded — F1/F3 fixes demonstrated live).
+  6. fire discipline (no tunnel, deterministic clock): already-pushed/hour-cap/3-per-day-cap all enforced; dry-run writes no state; failed tunnel = logged skip, no stamp (§5.2 bot-down path).
+  7. scout daily-cap: skipped:true reason:daily-cap, kv untouched, zero tool/LLM calls (boom-llm proof); propose runs with dead OLLAMA_HOST ⇒ deterministic floor still emits (§6.3 no-LLM path).
