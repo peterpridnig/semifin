@@ -3,9 +3,10 @@
 
 Ported from the kraken workspace one-shot sender (S11). Opens its own
 short-lived SSH tunnel (`ssh -N -L 18765:127.0.0.1:8765 raspi0-opeter`),
-sends **one** newline-delimited JSON message, waits bounded for the reply
-(up to 600 s — tool-using AI calls can take a while), exits 0/1.
-Transport only: no proposal logic, no DB writes, no openpaw imports.
+wait bounded for the reply (up to 600 s — tool-using AI calls can take a
+while), exits 0/1. Transport only: the hop itself makes no proposal
+decisions and no LLM calls; the only DB access is the §5.2 fire-discipline
+kv state below (``src.db``, state DB).
 
 The proposal markdown travels as data inside a fixed §5.2 envelope: the
 push prompt instructs the assistant to treat the payload strictly as data
@@ -16,7 +17,18 @@ Usage:
     .venv/bin/python scripts/openpaw_send.py --file results/proposals/2026-12-23-IFX.DE.md
     .venv/bin/python scripts/openpaw_send.py --dry-run --file <payload.md>
 
-Exit codes: 0 = reply received, 1 = transport/protocol failure (or the
+Fire discipline (C-review F2): before any connection the §5.2
+``decide_push`` caps apply, keyed in the state DB (``--db``, default
+``data/state.db``) kv rows: ``pushed_<proposal_id>`` (a proposal is pushed
+at most once), ``last_push_<symbol>`` (hourly re-push cap) and
+``push_day_<symbol>_<date>`` (≤ 3 per symbol per day). The proposal id and
+symbol come from the payload text (``PROPOSAL-ID:`` line / ``# Proposal
+<SYM>`` head). Fail-open (documented, §5.2 must not deadlock pushes): with
+no parseable proposal id, or when the DB is missing/unreadable, the push
+runs and nothing is persisted.
+
+Exit codes: 0 = reply received (or a discipline skip — logged only),
+1 = transport/protocol failure (or the
 --dry-run tunnel command could not be formed); server-reported AI errors
 are printed to stderr and also exit 1 — §5.2 push failure is always a
 logged skip for the caller, never a crash.
@@ -26,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import selectors
 import socket
 import subprocess
@@ -33,6 +46,11 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.db import default_path, kv_get, kv_set
+from src.db import open as open_db
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18765
@@ -229,7 +247,129 @@ def tunnel_command(ssh_host: str, local_port: int, remote_port: int) -> str:
     return f"ssh -N -L {local_port}:127.0.0.1:{remote_port} {ssh_host}"
 
 
-def main() -> int:
+# C-review F2: the proposal id / symbol are read from the payload text —
+# the renderer prints only the ``# Proposal <SYM> — <ts>`` head, so the id
+# is derived as ``<SYM>_<date from the head ts>`` (one id per symbol/day:
+# the "already pushed" rule then caps re-pushes before the hourly/day caps
+# even apply, and every non-empty payload is resolvable). A bare
+# ``PROPOSAL-ID: <id>`` line wins when a payload carries one.
+_ID_LINE_RE = re.compile(r"PROPOSAL-ID:\s*(\S+)")
+_SYMBOL_LINE_RE = re.compile(r"#\s*Proposal\s+(\S+)\s+—")
+_HEAD_DATE_RE = re.compile(r"#\s*Proposal\s+\S+\s+.*(?P<date>\d{4}-\d{2}-\d{2})")
+
+
+def parse_proposal_identity(payload_md: str) -> tuple[str | None, str | None]:
+    """Extract ``(proposal_id, symbol)`` from a rendered payload; either None.
+
+    The symbol comes from the ``# Proposal <SYM>`` head line; the id from a
+    bare ``PROPOSAL-ID: <id>`` line when present, else from the head
+    (``<SYM>_<date>``). Neither resolvable ⇒ the push runs fail-open
+    (no discipline, no persisted state).
+    """
+    proposal_id: str | None = None
+    symbol: str | None = None
+    head_date: str | None = None
+    for line in payload_md.splitlines():
+        if m := _ID_LINE_RE.search(line):
+            pid = m.group(1).strip()
+            if pid:
+                proposal_id = pid
+                break
+        if symbol is None and (m := _SYMBOL_LINE_RE.search(line)):
+            symbol = m.group(1).strip() or None
+        if head_date is None and (m := _HEAD_DATE_RE.search(line)):
+            head_date = m.group("date")
+    if proposal_id is None and symbol is not None and head_date is not None:
+        proposal_id = f"{symbol}_{head_date}"
+    return proposal_id, symbol
+
+
+def push_discipline_state(
+    conn,
+    proposal_id: str | None,
+    symbol: str | None,
+    now: datetime,
+) -> tuple[str | None, set[str], int]:
+    """Load kv fire-discipline state (row-JSON timestamps + pushed ids)."""
+    pushed: set[str] = set()
+    last_iso: str | None = None
+    pushes_today = 0
+    if proposal_id is None:
+        return last_iso, pushed, pushes_today
+    raw = kv_get(conn, f"pushed_{proposal_id}")
+    if raw:
+        pushed.add(str(proposal_id))  # any value form ⇒ was pushed
+        try:
+            state = json.loads(raw)
+            if isinstance(state, dict):
+                ids = state.get("pushed_ids")
+                if isinstance(ids, list):
+                    pushed.update(str(i) for i in ids)
+        except json.JSONDecodeError:
+            pass
+    if symbol is not None:
+        raw = kv_get(conn, f"last_push_{symbol}")
+        if raw:
+            try:
+                state = json.loads(raw)
+                if isinstance(state, dict) and state.get("ts"):
+                    last_iso = str(state["ts"])
+            except json.JSONDecodeError:
+                pass
+        day_key = f"push_day_{symbol}_{now.date().isoformat()}"
+        raw = kv_get(conn, day_key)
+        if raw:
+            try:
+                pushes_today = max(0, int(raw))
+            except ValueError:
+                pushes_today = 0
+    return last_iso, pushed, pushes_today
+
+
+def persist_push_state(conn, proposal_id: str, symbol: str, now_iso: str) -> None:
+    """Write the three kv keys after a successful push (C-review F2)."""
+    kv_set(
+        conn,
+        f"pushed_{proposal_id}",
+        json.dumps({"ts": now_iso, "pushed_ids": [proposal_id]}, default=str),
+    )
+    if symbol:
+        day_key = f"push_day_{symbol}_{now_iso[:10]}"
+        raw = kv_get(conn, day_key)
+        try:
+            today = max(0, int(raw)) + 1 if raw else 1
+        except ValueError:
+            today = 1
+        kv_set(conn, f"last_push_{symbol}", json.dumps({"ts": now_iso}, default=str))
+        kv_set(conn, day_key, str(today))
+
+
+def push_decision(
+    conn,
+    payload_md: str,
+    now: datetime,
+    cap_per_day: int = 3,
+) -> tuple[bool, str, str | None, str | None]:
+    """Wire ``decide_push`` to the kv state; no resolvable id ⇒ fail-open.
+
+    Returns ``(allow, reason, proposal_id, symbol)``. A payload without a
+    resolvable id (head symbol+date or ``PROPOSAL-ID:``) allows the push
+    with nothing keyed (documented fail-open — §5.2 must not deadlock
+    pushes; only then is no state written on success either).
+    """
+    proposal_id, symbol = parse_proposal_identity(payload_md)
+    if proposal_id is None:
+        return True, "no-proposal-id", None, None
+    last_iso, pushed, pushes_today = push_discipline_state(
+        conn, proposal_id, symbol, now
+    )
+    allow, reason = decide_push(
+        last_iso, pushed, proposal_id, now, pushes_today, cap_per_day
+    )
+    return allow, reason, proposal_id, symbol
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Send one §5.2 proposal-push message to HAL (OpenPaw on "
         "raspi0-opeter) over a short-lived SSH tunnel; wait for "
@@ -237,6 +377,18 @@ def main() -> int:
     )
     parser.add_argument(
         "--file", required=True, help="payload markdown (rendered proposal) to attach"
+    )
+    parser.add_argument(
+        "--db",
+        default=None,
+        help="state DB for the §5.2 fire-discipline kv rows "
+        "(default <repo>/data/state.db)",
+    )
+    parser.add_argument(
+        "--skip-cap",
+        type=int,
+        default=3,
+        help="max pushes per symbol per day (default 3)",
     )
     parser.add_argument(
         "--dry-run",
@@ -266,7 +418,7 @@ def main() -> int:
         default=REPLY_TIMEOUT,
         help="seconds to wait for the reply (default 600)",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv if argv is not None else sys.argv[1:])
 
     payload = read_payload(args.file)
     message = build_message(payload)
@@ -278,6 +430,38 @@ def main() -> int:
             file=sys.stderr,
         )
         return 0
+
+    # §5.2 fire discipline (C-review F2): decide BEFORE opening the tunnel.
+    # Fail-open per the module docstring: no parseable proposal id, or an
+    # unreadable DB, must not deadlock pushes (bot-down = logged skip must
+    # stay reachable, §5.2).
+    proposal_id, symbol = parse_proposal_identity(payload)
+    conn = None
+    if proposal_id is None:
+        print(
+            "push-discipline: no resolvable proposal id in payload — pushing"
+            " fail-open (no state written)",
+            file=sys.stderr,
+        )
+    else:
+        db_file = Path(args.db) if args.db else default_path()
+        try:
+            conn = open_db(db_file)
+        except Exception:  # missing/unreadable DB ⇒ fail-open (F2)
+            conn = None
+            print(
+                "push-discipline: state DB unavailable — pushing fail-open"
+                " (no state written)",
+                file=sys.stderr,
+            )
+    if conn is not None:
+        allow, reason, proposal_id, symbol = push_decision(
+            conn, payload, datetime.now(), cap_per_day=args.skip_cap
+        )
+        if not allow:
+            print(f"push skipped: {reason} (proposal {proposal_id})", file=sys.stderr)
+            conn.close()
+            return 0
 
     def factory(ssh_host: str, local_port: int, remote_port: int):
         return default_tunnel_factory(ssh_host, local_port, remote_port)
@@ -292,6 +476,10 @@ def main() -> int:
     if text:
         stream = sys.stdout if code == 0 else sys.stderr
         print(text, file=stream)
+    if code == 0 and conn is not None and proposal_id is not None:
+        persist_push_state(conn, proposal_id, symbol or "", datetime.now().isoformat())
+    if conn is not None:
+        conn.close()
     return code
 
 

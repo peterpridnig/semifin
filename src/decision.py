@@ -431,8 +431,12 @@ def size_hint(
 
     BUY = min(max_add_pct * free capital, cash in the entry currency);
     ``max_add_pct`` is the §8.1 knob — the shipped ``r1_max_proposal_pct``
-    names the same cap (documented choice, default 0.10). No fundable cash
-    means size None + a ``buy:no-cash`` flag. SELL = the current position's
+    names the same cap (documented choice, default 0.10). Free capital is
+    summed in the depot's base currency over the injected ``fx_rates``
+    (a cash currency without a rate is excluded and flagged
+    ``buy:fx-missing-cash``); the basis text prints the converted total in
+    the entry currency. No fundable cash means size None + a
+    ``buy:no-cash`` flag. SELL = the current position's
     qty (exit of the whole position, max = qty held; no position means size
     None + ``sell:no-position``). HOLD/WATCH returns ``(None, None, [])`` —
     an impact statement only, never a size. The basis text carries the §8.1
@@ -450,7 +454,22 @@ def size_hint(
     if action == "BUY":
         cfg = risk_cfg or {}
         max_pct = _dec(cfg.get("r1_max_proposal_pct")) or Decimal("0.10")
-        free = sum(depot.cash.values(), Decimal("0"))
+        # Free capital in the depot's base currency (§8.1; C-review F4):
+        # each cash entry converts into the base via the same injected
+        # fx_rates the cash cap uses — rate keyed under the held currency
+        # as "base units per one held unit" (:func:`_rate_into`), matching
+        # cash_in_currency's multiply-by-held-rate convention. A currency
+        # without a rate is excluded (never invented, §11) and flagged; it
+        # simply funds nothing.
+        free = Decimal("0")
+        flags_buy: list[str] = []
+        for ccy, amount in depot.cash.items():
+            rate = _rate_into(ccy, depot.currency, fx_rates)
+            if rate is None:
+                if ccy.strip().upper() != depot.currency.strip().upper():
+                    flags_buy.append("buy:fx-missing-cash")
+                continue
+            free += amount * rate
         quote = (quote_currency or depot.currency).strip().upper()
         cash_cap = cash_in_currency(depot, quote, fx_rates)
         # Free-capital cap expressed in the position currency: with an
@@ -463,13 +482,16 @@ def size_hint(
         )
         size = min(cap_value, cash_cap).quantize(Decimal("0.0001"))
         basis = (
-            f"capped by max_add_pct {_fmt(max_pct * 100)}% of {_fmt(free)} free"
-            f" capital and by {_fmt(cash_cap)} of cash held in {quote} (§8.1)"
+            f"capped by max_add_pct {_fmt(max_pct * 100)}% of"
+            f" {_fmt(cap_value)} {quote} free capital"
+            f" ({_fmt(max_pct * 100)}% of the"
+            f" {_fmt(free)} {depot.currency.strip().upper()} free"
+            f" capital) and by {_fmt(cash_cap)} of cash held in {quote} (§8.1)"
             f"{stale_note}"
         )
         if size <= 0:
-            return basis, None, ["buy:no-cash"]
-        return basis, _fmt(size), []
+            return basis, None, [*flags_buy, "buy:no-cash"]
+        return basis, _fmt(size), flags_buy
     # SELL
     pos = depot.position(symbol)
     if pos is None:

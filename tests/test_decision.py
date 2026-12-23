@@ -407,12 +407,55 @@ def test_buy_offline_fx_only(cfg: dict) -> None:
     _basis, size, _flags = size_hint("BUY", "MXL", "EUR", depot, cfg)
     assert size == "10"
     dep2 = _depot(currency="EUR", cash={"EUR": "1000", "USD": "500"})
-    _basis, without, _f = size_hint("BUY", "MXL", "EUR", dep2, cfg)
-    _basis, with_rate, _f = size_hint(
+    _basis, without, flags = size_hint("BUY", "MXL", "EUR", dep2, cfg)
+    # C-review F4: free capital is the base-currency-converted sum, not the
+    # raw 1:1 sum — without a USD rate free = 1000 EUR, cap = 100, and the
+    # unconvertible USD 500 is flagged (excluded from free, never invented).
+    assert without == "100"
+    assert flags == ["buy:fx-missing-cash"]
+    basis, with_rate, flags = size_hint(
         "BUY", "MXL", "EUR", dep2, cfg, {"USD": Decimal("0.93")}
     )
-    # cap = 150 over the raw 1500 sum either way; cash 1000 → 1465 (stays >= cap)
-    assert without == with_rate == "150"
+    # With the rate both min() operands agree numerically: free = 1465 EUR,
+    # cap = 146.5, convertible cash = 1465 → no flag, no mismatch.
+    assert with_rate == "146.5"
+    assert flags == []
+    assert "146.5 EUR free capital (10% of the 1465 EUR free capital)" in basis
+
+
+def test_buy_free_capital_converts_same_fx_as_cash_cap(cfg: dict) -> None:
+    # C-review F4 (a): depot {EUR 1500, USD 500}, fx USD→0.93, quote USD.
+    # free = 1500 + 500·0.93 = 1965 EUR (base) → cap value = 196.5 USD;
+    # convertible cash = 1500·(1/0.93) + 500 ≈ 2112.9 USD — the cap binds,
+    # and both min() operands use the same injected rates (no 1:1 mixing).
+    depot = _depot(cash={"EUR": "1500", "USD": "500"})
+    basis, size, flags = size_hint(
+        "BUY", "INTC", "USD", depot, cfg, {"USD": Decimal("0.93")}
+    )
+    assert size == "196.5"
+    assert flags == []
+    assert "196.5 USD free capital (10% of the 1965 EUR free capital)" in basis
+
+
+def test_buy_missing_fx_rate_excludes_cash_with_flag(cfg: dict) -> None:
+    # C-review F4 (b): no USD rate ⇒ free counts the EUR 1500 base cash only
+    # (cap 150), the USD 500 is excluded (never invented) and flagged; the
+    # cash cap sees only the USD 500 held in the quote currency (no 1:1 mix).
+    depot = _depot(cash={"EUR": "1500", "USD": "500"})
+    basis, size, flags = size_hint("BUY", "INTC", "USD", depot, cfg)
+    assert size == "150"
+    assert flags == ["buy:fx-missing-cash"]
+    assert "150 USD free capital (10% of the 1500 EUR free capital)" in basis
+
+
+def test_buy_single_currency_basis_unchanged(cfg: dict) -> None:
+    # C-review F4 (c): a single-currency depot is transparent under the
+    # converted basis — same-ccy rate is 1, so free = the literal cash.
+    depot = _depot(cash={"EUR": "1500"})
+    basis, size, flags = size_hint("BUY", "MXL", "EUR", depot, cfg)
+    assert size == "150"
+    assert flags == []
+    assert "150 EUR free capital (10% of the 1500 EUR free capital)" in basis
 
 
 def test_fx_rate_unlocks_base_cash_in_foreign_quote(cfg: dict) -> None:
@@ -762,6 +805,273 @@ def test_propose_budget_exhausted_cycle_still_floors(
     with sqlite3.connect(db_path) as check:
         rows = check.execute("SELECT action FROM proposals").fetchall()
     assert rows == [("BUY",)]
+
+
+# --------------------------------------------------------------------------- #
+# C-review F1: per-symbol market briefs (brief_latest is symbol-blind)         #
+# --------------------------------------------------------------------------- #
+
+
+def test_propose_market_brief_symbol_scoped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two market briefs (IFX.DE first, then MXL) — C-review F1: the CLI must
+    # walk brief rows newest-first and use IFX.DE's own brief, not MXL's
+    # (symbol-blind brief_latest would have picked the newest MXL row).
+    module = _load_propose(monkeypatch, tmp_path)
+    ts = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=5)
+    ts = ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+    db_path = tmp_path / "state.db"
+    conn = open_db(db_path)
+    brief_write(conn, "market", ts, _market(symbol="IFX.DE"))
+    brief_write(conn, "market", ts, _market(symbol="MXL"))
+    brief_write(conn, "news", ts, _news(affected_symbols=["MXL", "IFX.DE"]))
+    brief_write(conn, "sector", ts, _sector())
+    conn.commit()
+    conn.close()
+    rc = module.main(["--symbol", "IFX.DE", "--db", str(db_path)])
+    assert rc == 0
+    files = list((tmp_path / "results" / "proposals").glob("*.md"))
+    assert len(files) == 1
+    assert files[0].name.endswith("-IFX.DE.md")
+    text = files[0].read_text(encoding="utf-8")
+    # IFX.DE's own market brief reached the proposal, not MXL's (the
+    # market Briefs echo names the symbol's payload; a symbol-blind pick
+    # would render MXL's brief here).
+    assert "**market** (" in text and "regime normal" in text
+    with sqlite3.connect(db_path) as check:
+        rows = check.execute("SELECT symbol FROM proposals").fetchall()
+    assert rows == [("IFX.DE",)]
+
+
+def test_propose_market_brief_symbol_mismatch_is_no_briefs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    # Briefs exist but only for another symbol ⇒ assemble sees no market
+    # brief for MXL ⇒ None (present-briefs, wrong symbol) — the CLI emits
+    # the "no briefs" note and writes nothing.
+    module = _load_propose(monkeypatch, tmp_path)
+    ts = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=5)
+    ts = ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+    db_path = tmp_path / "state.db"
+    conn = open_db(db_path)
+    brief_write(conn, "market", ts, _market(symbol="IFX.DE"))
+    conn.commit()
+    conn.close()
+    rc = module.main(["--symbol", "MXL", "--db", str(db_path)])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "no briefs" in out
+    with sqlite3.connect(db_path) as check:
+        assert check.execute("SELECT count(*) FROM proposals").fetchone()[0] == 0
+
+
+def test_propose_market_brief_newest_row_wins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Same symbol twice: the walk must honor newest-first (id DESC) — the
+    # NEWER row's levels{} (⇒ HOLD, no proposal row) wins over the older
+    # BUY-able brief even though the older row was written first.
+    module = _load_propose(monkeypatch, tmp_path)
+    now = datetime.now(UTC).replace(microsecond=0)
+    db_path = tmp_path / "state.db"
+    conn = open_db(db_path)
+    brief_write(
+        conn,
+        "market",
+        (now - timedelta(minutes=6)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        _market(),
+    )
+    brief_write(
+        conn,
+        "market",
+        (now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        _market(levels={}),
+    )
+    brief_write(
+        conn,
+        "news",
+        (now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        _news(affected_symbols=["MXL"]),
+    )
+    brief_write(
+        conn,
+        "sector",
+        (now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        _sector(),
+    )
+    conn.commit()
+    conn.close()
+    rc = module.main(["--symbol", "MXL", "--db", str(db_path)])
+    assert rc == 0
+    with sqlite3.connect(db_path) as check:
+        assert check.execute("SELECT count(*) FROM proposals").fetchone()[0] == 0
+    notes = list((tmp_path / "results" / "briefs").glob("cycle-*.txt"))
+    assert len(notes) == 1  # HOLD-only cycle ⇒ cycle note, no proposal
+    assert "MXL HOLD" in notes[0].read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- #
+# C-review F3: the CLI's proposal writer auto-supersedes stale open rows       #
+# --------------------------------------------------------------------------- #
+
+
+def test_supersede_open_proposals_helper(conn: sqlite3.Connection) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "propose_supersede_test", ROOT / "scripts" / "propose.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    old_1 = proposal_write(
+        conn,
+        NOW.isoformat(),
+        "IFX.DE",
+        "BUY",
+        "40.0",
+        "36.0",
+        "45.0",
+        None,
+        "2 weeks",
+        "150",
+        0.8,
+        [],
+        {},
+    )
+    old_2 = proposal_write(
+        conn,
+        NOW.isoformat(),
+        "IFX.DE",
+        "BUY",
+        "40.0",
+        "36.0",
+        "45.0",
+        None,
+        "2 weeks",
+        "150",
+        0.8,
+        [],
+        {},
+    )
+    other = proposal_write(
+        conn,
+        NOW.isoformat(),
+        "MXL",
+        "BUY",
+        "40.0",
+        "36.0",
+        "45.0",
+        None,
+        "2 weeks",
+        "150",
+        0.8,
+        [],
+        {},
+    )
+    superseded = module.supersede_open_proposals(conn, "IFX.DE", old_1)
+    assert superseded == 1
+    rows = conn.execute("SELECT id, status FROM proposals ORDER BY id").fetchall()
+    statuses = {r["id"]: r["status"] for r in rows}
+    assert set(statuses) == {old_1, old_2, other}
+    assert statuses[old_1] == "open"  # the keeper stays open
+    assert statuses[old_2] == "superseded"
+    assert statuses[other] == "open"  # other symbols untouched
+
+
+def test_propose_second_buy_supersedes_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # C-review F3 at the writer site: the CLI inserts a fresh non-HOLD row,
+    # then older open non-HOLD rows for the symbol close as "superseded" —
+    # open rows no longer accumulate (R3's documented auto-supersede).
+    module = _load_propose(monkeypatch, tmp_path)
+    ts = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=5)
+    ts = ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+    db_path = tmp_path / "state.db"
+    _seed_briefs(db_path, ts, symbol="IFX.DE")
+    conn = open_db(db_path)
+    older = proposal_write(
+        conn,
+        NOW.isoformat(),
+        "IFX.DE",
+        "BUY",
+        "40.0",
+        "36.0",
+        "45.0",
+        None,
+        "2 weeks",
+        "150",
+        0.8,
+        [],
+        {},
+    )
+    conn.commit()
+    conn.close()
+    rc = module.main(["--symbol", "IFX.DE", "--db", str(db_path)])
+    assert rc == 0
+    with sqlite3.connect(db_path) as check:
+        rows = check.execute(
+            "SELECT id, status, action FROM proposals ORDER BY id"
+        ).fetchall()
+    assert rows == [
+        (older, "superseded", "BUY"),
+        (older + 1, "open", "BUY"),
+    ]
+
+
+def test_supersede_unblocks_r3_veto(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The shipped R3 cap is 10: 9 open MXL rows + the fresh IFX.DE row fill
+    # it exactly — R3 stays below cap for the first write, and the second
+    # run passes via auto-supersede (a same-symbol open row exists) while
+    # the F3 writer closes the stale IFX.DE row, so open rows stop accruing.
+    module = _load_propose(monkeypatch, tmp_path)
+    ts = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=5)
+    ts = ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+    db_path = tmp_path / "state.db"
+    _seed_briefs(db_path, ts, symbol="IFX.DE")
+    conn = open_db(db_path)
+    for _i in range(9):
+        proposal_write(
+            conn,
+            NOW.isoformat(),
+            "MXL",
+            "BUY",
+            "40.0",
+            "36.0",
+            "45.0",
+            None,
+            "2 weeks",
+            "150",
+            0.8,
+            [],
+            {},
+        )
+    conn.commit()
+    conn.close()
+    rc = module.main(["--symbol", "IFX.DE", "--db", str(db_path)])
+    assert rc == 0
+    with sqlite3.connect(db_path) as check:
+        rows = check.execute(
+            "SELECT symbol, action, status FROM proposals ORDER BY id"
+        ).fetchall()
+    assert rows[0][0] == "MXL" and rows[-1][0] == "IFX.DE"
+    assert rows[-1][1] == "BUY" and rows[-1][2] == "open"
+    # Second run: R3 auto-supersede passes AND the writer supersedes the
+    # previous IFX.DE row — exactly one open IFX.DE row remains, the MXL
+    # saturation rows are untouched (F3 closes same-symbol rows only).
+    rc = module.main(["--symbol", "IFX.DE", "--db", str(db_path)])
+    assert rc == 0
+    with sqlite3.connect(db_path) as check:
+        check.row_factory = sqlite3.Row
+        rows = check.execute(
+            "SELECT symbol, status FROM proposals ORDER BY id"
+        ).fetchall()
+    statuses = [r["status"] for r in rows if r["symbol"] == "IFX.DE"]
+    assert statuses == ["superseded", "open"]
+    assert sum(1 for r in rows if r["symbol"] == "MXL" and r["status"] == "open") == 9
 
 
 def test_proposal_write_roundtrip_payload(cfg: dict, conn: sqlite3.Connection) -> None:

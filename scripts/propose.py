@@ -35,7 +35,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from skills.semifin.config import load_watchlist_config
-from src.db import brief_latest, default_path, proposal_write
+from src.db import (
+    brief_latest,
+    brief_list_rows,
+    default_path,
+    proposal_list,
+    proposal_set_status,
+    proposal_write,
+)
 from src.db import open as open_db
 from src.decision import assemble, empty_depot_state
 from src.depot import load_depot_state
@@ -83,27 +90,58 @@ def _quote_currency(symbol: str, cfg: object) -> str | None:
 
 
 def _load_briefs(conn, symbol: str) -> dict[str, object]:
-    """Newest brief of each kind for ``symbol`` (None when absent).
+    """Newest brief of each kind **for ``symbol``** (None when absent).
 
     News/sector briefs are portfolio-wide payloads; a news brief listing
     ``affected_symbols`` that excludes this symbol is excluded from its
     scoring (deterministic, no drift). An empty/missing ``affected_symbols``
     list applies portfolio-wide (agent contract §7.1).
+
+    Market briefs are per-symbol: walking newest-first until the first
+    payload with a matching ``symbol`` (C-review F1 — ``brief_latest`` is
+    symbol-blind and would feed another symbol's row into assembly when
+    multiple symbols are analyzed in one cycle). Rows keep their exact
+    ``ts`` for the §4.4 freshness gate; no match in the newest 50 ⇒ None
+    (treated like a missing brief).
     """
     briefs: dict[str, object] = {}
     for kind in _KINDS:
-        latest = brief_latest(conn, kind)
+        latest = None
+        if kind == "market":
+            for row in brief_list_rows(conn, kind, limit=50):
+                payload = row["payload"]
+                if isinstance(payload, dict) and payload.get("symbol") == symbol:
+                    latest = row  # newest row for this symbol
+                    break
+        else:
+            latest = brief_latest(conn, kind)
         if latest and isinstance(latest.get("payload"), dict):
             payload = latest["payload"]
-            if kind == "market":
-                briefs[kind] = latest  # symbol-specific row
-                continue
-            affected = payload.get("affected_symbols")
-            if isinstance(affected, list) and affected and symbol not in affected:
-                briefs[kind] = None
-                continue
+            if kind != "market":
+                affected = payload.get("affected_symbols")
+                if isinstance(affected, list) and affected and symbol not in affected:
+                    briefs[kind] = None
+                    continue
             briefs[kind] = latest
     return briefs
+
+
+def supersede_open_proposals(conn, symbol: str, keep_id: int) -> int:
+    """Mark every other open symbol row ``superseded``; keep ``keep_id``.
+
+    C-review F3: the deterministic CLI proposal writer is the one writer,
+    so after inserting a fresh non-HOLD row the §8.2 R3 "auto-supersede"
+    outcome becomes an act: older open non-HOLD rows for the same symbol
+    close here (HOLD-status rows are excluded from the §8 R3 count, so
+    they need no closing). Returns the number of superseded rows.
+    """
+    superseded = 0
+    for row in proposal_list(conn, symbol=symbol, status="open"):
+        row_id = int(row["id"])
+        if row_id != int(keep_id):
+            proposal_set_status(conn, row_id, "superseded")
+            superseded += 1
+    return superseded
 
 
 def _write_proposal_row(conn, proposal: dict, gate_results: list) -> int:
@@ -202,8 +240,11 @@ def main(argv: list[str] | None = None) -> int:
         file_path = _proposal_path(proposal)
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(render(proposal, gate_results, briefs), encoding="utf-8")
-        _write_proposal_row(conn, proposal, gate_results)
+        row_id = _write_proposal_row(conn, proposal, gate_results)
+        superseded = supersede_open_proposals(conn, symbol, row_id)
         written.append((symbol, proposal["action"], file_path))
+        if superseded:
+            print(f"{symbol}: superseded {superseded} older open proposal(s)")
     for symbol, action, file_path in written:
         print(f"{symbol} {action} file={file_path}")
     for note in holds:
