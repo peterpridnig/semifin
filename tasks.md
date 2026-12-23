@@ -55,3 +55,8 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   (S05–S08d all merged).**
 - 2026-12-23 — token meter last reading 43.8% weekly (19:20, glm-5.3-flash
   6,201 req); next warn level 48.3%.
+- 2026-12-23 (21:55) — **M3 opened (Stage C)**: token baseline 50.2% weekly
+  (6,892 flash reqs; warns at +5% steps, next 53.3%). Wave C1 dispatched on
+  fresh lanes: lane/builder (S09 decision+renderer+propose CLI), lane/scout
+  (S10b screener), lane/clients (S11 OpenPaw port). Wave C2 planned: S10 CLI
+  + S10c scout agent after C1 merges.
