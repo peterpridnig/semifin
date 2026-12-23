@@ -24,7 +24,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S09 | Merge barrier + proposal builder | ☐ | lane/builder | — |
 | S10 | `scripts/agent.py` CLI | ☐ | lane/clients | — |
 | S11 | OpenPaw push hop | gate✓ 371 (review pending) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
-| S10b | `screen_candidates()` tool | ☐ | lane/scout | — |
+| S10b | `screen_candidates()` tool | gate✓ 374 (review pending) | lane/scout · ☑ | 571537a / merged c8b1cf8 |
 | S10c | Scout agent + CandidateBrief | ☐ | lane/scout | — |
 | S12 | Supervisor core | ☐ | lane/orch | — |
 | S12b | Runtime-watchlist dynamics | ☐ | lane/orch | — |
