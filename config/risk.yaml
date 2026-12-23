@@ -1,0 +1,28 @@
+# config/risk.yaml — deterministic depot-risk limits (full-proposal.md §8.2).
+# User-owned: tightening is allowed anytime; LOOSENING any limit requires
+# `risk_allow_loosen: true` (the ack flag below) and a loosened config is
+# surfaced in every proposal's risk section. The LLM proposes, these rules
+# dispose — values here are the single source of truth for src/risk.py.
+
+# Explicit acknowledgement that limits were loosened vs. the shipped
+# defaults. Keep this `false` unless you consciously accept the extra risk.
+risk_allow_loosen: false
+
+# Fallback sizing when the depot is stale (§7.2): a fixed fraction of the
+# last-known cash figure, with R1/R2 caps evaluated at half their limits.
+capital_pct: 0.02
+
+r1_max_proposal_pct: 0.10 # ≤ 10% of free capital per proposal
+r2_max_symbol_pct: 0.30 # ≤ 30% of equity per symbol (breach ⇒ BUY→HOLD)
+r3_max_open_proposals: 10 # ≤ 10 open (non-HOLD) proposals; >72h ⇒ auto-expire
+r3b_max_new_per_day: 5 # ≤ 5 new non-HOLD proposals/day (excess ⇒ HOLD+flag)
+r4_stop_min_pct: -0.20 # stop no lower than entry −20%
+r4_stop_max_pct: 0.02 # stop no higher than entry +2%
+r5_cooldown_hours: 4 # per-symbol SELL de-risk cooldown
+r6_earnings_buffer_hours: 12 # BUY/SELL suppressed from T−12h to first brief
+r6_macro_window_minutes: 60 # macro events (Fed/CPI): ±60 min
+r7_off_hours_start: "22:00" # CET window start, size × 0.5
+r7_off_hours_end: "07:00" # CET window end
+r7_off_hours_factor: 0.5
+killswitch_drawdown_pct: -0.05 # ≥ −5% vs depot_snapshot reference ⇒ BUY pause
+killswitch_pause_hours: 12 # 12h BUY lockout via kv depot_killswitch_until

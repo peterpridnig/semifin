@@ -1,0 +1,26 @@
+# config/depot.yaml — user-managed (full-proposal.md §7.2); edit `as_of` and
+# positions after every broker trade. The `holdings` ledger in data/state.db
+# (user-recorded trades via db.holding_write) overrides per-symbol quantity
+# + FIFO average price whenever it covers a symbol; cash is ALWAYS taken
+# from this file (only the ledger knows fees, the config knows the account
+# balance). `as_of` is the freshness anchor: older than `freshness_days`
+# marks the depot stale — the builder then falls back to capital_pct sizing
+# and R1/R2 caps are evaluated at half their limits (§7.2). A stale depot
+# never vetoes by itself — it only shrinks proposals.
+as_of: 2026-12-20
+freshness_days: 7
+
+# account currency — proposals always state the currency (§7)
+currency: EUR
+
+cash: # known account balance per currency, ≥ 0, decimal strings
+  EUR: 1500.00
+  USD: 0.00
+
+positions: # zero or more; symbol must be in the §11 watchlist allowlist
+  - symbol: IFX.DE
+    qty: 50
+    avg_price: 41.20
+  - symbol: INTC
+    qty: 100
+    avg_price: 34.10 # currency taken from the watchlist §7 mapping
