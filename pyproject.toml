@@ -27,6 +27,9 @@ max-args = 8
 # candles: yfinance is imported lazily so a missing package only breaks ingest
 "src/candles.py" = ["PLC0415"]
 "src/agent.py" = ["PLR0913", "PLR0917"]
+# market_client: lazy yfinance import (stub-based tests, missing pkg = tool
+# error not crash); allowlist-union prose ∪ and §-refs kept verbatim
+"skills/semifin/market_client.py" = ["PLC0415", "RUF001", "RUF002", "RUF003"]
 "tests/test_candles.py" = ["PLC0415"]
 "tests/*" = ["PLR2004", "E501", "RUF001", "RUF002", "RUF003", "RUF043"]
 "conftest.py" = ["E402"]
