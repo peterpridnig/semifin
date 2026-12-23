@@ -27,7 +27,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -146,7 +146,9 @@ def open(
     """
     path = Path(path) if path else default_path()
     path.parent.mkdir(parents=True, exist_ok=True)  # data/ is git-ignored (§9)
-    conn = sqlite3.connect(path, isolation_level=None, check_same_thread=check_same_thread)
+    conn = sqlite3.connect(
+        path, isolation_level=None, check_same_thread=check_same_thread
+    )
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
@@ -216,7 +218,9 @@ def kv_set_int(conn: sqlite3.Connection, key: str, value: int) -> None:
     kv_set(conn, key, str(int(value)))
 
 
-def kv_get_int(conn: sqlite3.Connection, key: str, default: int | None = None) -> int | None:
+def kv_get_int(
+    conn: sqlite3.Connection, key: str, default: int | None = None
+) -> int | None:
     raw = kv_get(conn, key)
     return default if raw is None else int(raw)
 
@@ -225,7 +229,9 @@ def kv_set_float(conn: sqlite3.Connection, key: str, value: float) -> None:
     kv_set(conn, key, repr(float(value)))
 
 
-def kv_get_float(conn: sqlite3.Connection, key: str, default: float | None = None) -> float | None:
+def kv_get_float(
+    conn: sqlite3.Connection, key: str, default: float | None = None
+) -> float | None:
     raw = kv_get(conn, key)
     return default if raw is None else float(raw)
 
@@ -237,6 +243,26 @@ def kv_set_json(conn: sqlite3.Connection, key: str, value: Any) -> None:
 def kv_get_json(conn: sqlite3.Connection, key: str, default: Any = None) -> Any:
     raw = kv_get(conn, key)
     return json.loads(raw) if raw is not None else default
+
+
+def kv_rmw_json(
+    conn: sqlite3.Connection, key: str, update: Callable[[Any], Any], default: Any
+) -> Any:
+    """Locked read-modify-write of a JSON kv row (atomic on the lock).
+
+    The read, ``update`` and write all happen while holding ``_WRITE_LOCK``,
+    so concurrent worker threads sharing the connection never interleave and
+    never hit the raw connection outside the lock. ``update`` receives the
+    current value (or ``default``) and returns the next one."""
+    with _WRITE_LOCK:
+        raw = conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+        current = json.loads(raw["value"]) if raw else default
+        nxt = update(current)
+        conn.execute(
+            "INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
+            (key, json.dumps(nxt, sort_keys=True, default=str)),
+        )
+        return nxt
 
 
 def kv_delete(conn: sqlite3.Connection, key: str) -> None:
@@ -286,7 +312,11 @@ def money(text: str | None) -> Decimal | None:
 
 
 def _heartbeat_write_unlocked(
-    conn: sqlite3.Connection, agent: str, ts: str, status: str, detail: str | None = None
+    conn: sqlite3.Connection,
+    agent: str,
+    ts: str,
+    status: str,
+    detail: str | None = None,
 ) -> None:
     """Append a heartbeat row (called after every LLM hop, runtime-plan §4)."""
     conn.execute(
@@ -295,7 +325,9 @@ def _heartbeat_write_unlocked(
     )
 
 
-def heartbeats_recent(conn: sqlite3.Connection, agent: str | None = None, limit: int = 50) -> list[dict]:
+def heartbeats_recent(
+    conn: sqlite3.Connection, agent: str | None = None, limit: int = 50
+) -> list[dict]:
     """Latest heartbeats, newest first; optionally scoped to one agent."""
     if agent is None:
         rows = conn.execute(
@@ -314,7 +346,9 @@ def heartbeats_recent(conn: sqlite3.Connection, agent: str | None = None, limit:
 # --- briefs: MarketBrief/NewsBrief/SectorBrief JSON rows (§10) -------------------
 
 
-def _brief_write_unlocked(conn: sqlite3.Connection, kind: str, ts: str, payload: dict) -> int:
+def _brief_write_unlocked(
+    conn: sqlite3.Connection, kind: str, ts: str, payload: dict
+) -> int:
     """Insert a validated brief (pydantic-checked by the caller, S03)."""
     cur = conn.execute(
         "INSERT INTO briefs (kind, ts, json) VALUES (?, ?, ?)",
@@ -336,7 +370,8 @@ def brief_latest(conn: sqlite3.Connection, kind: str) -> dict | None:
 def brief_list(conn: sqlite3.Connection, kind: str, limit: int = 50) -> list[dict]:
     """Newest-first briefs of ``kind`` (S12c pull recipes read these)."""
     rows = conn.execute(
-        "SELECT ts, json FROM briefs WHERE kind = ? ORDER BY id DESC LIMIT ?", (kind, limit)
+        "SELECT ts, json FROM briefs WHERE kind = ? ORDER BY id DESC LIMIT ?",
+        (kind, limit),
     ).fetchall()
     return [json.loads(r["json"]) for r in rows]
 
@@ -423,6 +458,7 @@ def proposal_list(
 
 # --- dead_letter: schema-rejected LLM outputs (incl. injection strings) -----------
 
+
 def _dead_letter_write_unlocked(
     conn: sqlite3.Connection, ts: str, agent: str, reason: str, payload: dict
 ) -> int:
@@ -508,7 +544,9 @@ def _assert_positive(text: str, name: str) -> None:
 
 
 def depot_snapshot_replace(
-    conn: sqlite3.Connection, snapshot: dict[str, str | Decimal | None], computed_at: str
+    conn: sqlite3.Connection,
+    snapshot: dict[str, str | Decimal | None],
+    computed_at: str,
 ) -> None:
     """Atomically replace the computed DepotState mirror (depot loader = writer).
 
@@ -557,7 +595,11 @@ def depot_snapshot_get(conn: sqlite3.Connection) -> dict[str, str]:
 
 
 def heartbeat_write(
-    conn: sqlite3.Connection, agent: str, ts: str, status: str, detail: str | None = None
+    conn: sqlite3.Connection,
+    agent: str,
+    ts: str,
+    status: str,
+    detail: str | None = None,
 ) -> None:
     with _WRITE_LOCK:
         _heartbeat_write_unlocked(conn, agent, ts, status, detail)

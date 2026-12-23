@@ -10,23 +10,36 @@ Tools exposed in :data:`TOOLS` (registry dict[str, Callable]; S05-style):
   own feeds + the Google News RSS query feed built per symbol)
 - ``fetch_sector_news(max_items=20)`` — sector feeds only
 
-Dedupe against the last 200 entries per feed (§4.2): guids live in the
-``kv`` table as a JSON list capped at 200 FIFO, via
-``src/db.py::kv_get_json``/``kv_set_json``. The kv keys namespace an opaque
-sha1 digest of the feed URL — ``news_client:<digest>:seen`` plus a stable
-``news_client:url:<digest>`` row (digest→URL) for inspection; raw feed URLs
-never leak into key names and renaming a feed starts a fresh window.
+Dedupe against the last 200 entries per feed (§4.2), deliver-first: guids
+live in the ``kv`` table as a JSON list capped at 200 FIFO, written by a
+locked read-modify-write (``src/db.py::kv_rmw_json``, serialized on db.py's
+``_WRITE_LOCK`` — safe from asyncio.to_thread worker threads). The kv keys
+namespace an opaque sha1 digest of the feed URL —
+``news_client:<digest>:seen`` plus a stable ``news_client:url:<digest>``
+row (digest→URL) for inspection; raw feed URLs never leak into key names
+and renaming a feed starts a fresh window. Only guids *actually returned*
+are recorded — items beyond ``max_items`` stay fresh for the next call, and
+``max_items=0`` records nothing and returns nothing.
+
+Stalled feeds are bounded by ``socket.setdefaulttimeout(FEED_TIMEOUT_S)``,
+set at import (feedparser accepts no timeout parameter, so the module-wide
+socket default is the enforcement point).
 
 Every returned item carries ``title`` (raw — injection screening happens at
 schema validation in S03, never here), ``url``, optional ``published`` and
-the ``source`` feed URL. No LLM calls; no secrets; proposals-only (§8).
+the ``source`` feed URL; entries with no usable link are skipped at shaping
+time (a source-less item would fail NewsBrief.sources validation in S03)
+and surfaced in the result's ``skipped`` count. No LLM calls; no secrets;
+proposals-only (§8).
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import email.utils
 import hashlib
 import json
+import socket
 import time
 import urllib.parse
 from collections.abc import Callable
@@ -40,15 +53,16 @@ from skills.semifin.config import (
     load_watchlist_config,
     normalize_symbol,
 )
-from src.db import kv_get_json, kv_set_json, tx
+from src.db import kv_rmw_json
 
 # §4.2: dedupe window — the most recent 200 guids per feed are remembered.
 DEDUPE_WINDOW = 200
 # Per-feed network timeout in seconds — a stalled feed must never hang a run.
-# feedparser.parse() takes no timeout; the socket default (~no limit) is
-# bounded at the call site via requests-compatible feed URLs (§4.2: 300 s
-# run budget). Kept as the documented per-feed cap for the live wiring.
+# feedparser.parse() has no timeout parameter, so the module-wide socket
+# default is the enforcement point: set once at import, inherited by the
+# sockets this module's fetches open.
 FEED_TIMEOUT_S = 10
+socket.setdefaulttimeout(FEED_TIMEOUT_S)
 
 
 # --- audit log: logs/tool_calls.jsonl (S05 style, self-contained) -------------
@@ -112,6 +126,11 @@ def google_news_feed(symbol: str) -> str:
     return f"https://news.google.com/rss/search?q={query}"
 
 
+def yahoo_ticker_feed(symbol: str) -> str:
+    """Generated Yahoo per-ticker news feed (§4.2: Yahoo per-ticker news)."""
+    return f"https://finance.yahoo.com/rss/headline?s={urllib.parse.quote(str(normalize_symbol(symbol)))}"
+
+
 # Company display names for the Google News query; watchlist.yaml is
 # user-owned and has no name field, so the table lives in code (S06) keyed
 # by normalized symbol — unknown tickers use the plain symbol.
@@ -141,6 +160,56 @@ def _parse_feed(url: str) -> feedparser.FeedParserDict:
     return feedparser.parse(url, etag=None, modified=None)
 
 
+# --- time keys: cross-format comparable sort (RFC822 vs ISO vs dateless) --------
+
+
+def _time_sort_key(entry: Any) -> tuple[float, int]:
+    """Comparable epoch key for an entry's timestamp; dateless sorts oldest.
+
+    feedparser exposes ``published_parsed``/``updated_parsed`` as
+    ``time.struct_time`` — preferred; otherwise the raw string is parsed
+    with ``email.utils.parsedate_to_datetime`` (RFC822) and as ISO-8601.
+    Unparseable/dateless items get ``-inf`` so they sort first (oldest).
+    (field_order, monotonic) keeps RFC-accuracy (field 0) ahead of the
+    same-instant tiebreak (field 1).
+    """
+    parsed = _entry_field(entry, "published_parsed", "updated_parsed")
+    epoch: float | None = None
+    field_order = 1
+    if parsed is not None:
+        try:
+            epoch = time.mktime(parsed)
+            field_order = 0
+        except (TypeError, ValueError, OverflowError, OSError):
+            epoch = None
+    if epoch is None:
+        raw = _entry_field(entry, "published", "updated")
+        if raw:
+            text = str(raw).strip()
+            try:
+                parsed_dt = email.utils.parsedate_to_datetime(text)
+            except (TypeError, ValueError):
+                parsed_dt = None
+                if text.endswith("Z"):
+                    try:
+                        parsed_dt = dt.datetime.fromisoformat(text[:-1] + "+00:00")
+                    except ValueError:
+                        parsed_dt = None
+                else:
+                    try:
+                        parsed_dt = dt.datetime.fromisoformat(text)
+                    except ValueError:
+                        parsed_dt = None
+            if parsed_dt is not None:
+                if parsed_dt.tzinfo is None:
+                    parsed_dt = parsed_dt.replace(tzinfo=dt.UTC)
+                epoch = parsed_dt.timestamp()
+                field_order = 0
+    if epoch is None:
+        return (float("-inf"), 1)
+    return (epoch, field_order)
+
+
 # --- item shaping -----------------------------------------------------------------
 
 
@@ -164,9 +233,17 @@ def _entry_guid(entry: Any, index: int) -> str:
     return str(guid)
 
 
-def _shape_item(entry: Any, feed_url: str, index: int) -> dict[str, Any]:
-    title = str(_entry_field(entry, "title") or "")
+def _shape_item(entry: Any, feed_url: str, index: int) -> dict[str, Any] | None:
+    """Shaped item, or None for a linkless entry (source-less ⇒ skip).
+
+    A missing link would surface as ``"url": ""`` and fail NewsBrief
+    ``sources`` validation downstream (S03), so the entry is dropped here;
+    callers count skips.
+    """
     link = str(_entry_field(entry, "link", "url") or "")
+    if not link:
+        return None
+    title = str(_entry_field(entry, "title") or "")
     published = _entry_field(entry, "published", "updated")
     return {
         "feed": feed_url,
@@ -174,6 +251,7 @@ def _shape_item(entry: Any, feed_url: str, index: int) -> dict[str, Any]:
         "title": title,
         "url": link,
         "published": str(published) if published else None,
+        "_time_key": _time_sort_key(entry),
     }
 
 
@@ -181,18 +259,26 @@ def _shape_item(entry: Any, feed_url: str, index: int) -> dict[str, Any]:
 
 
 def _seen_guids(conn: Any, feed_url: str) -> list[str]:
-    return list(kv_get_json(conn, seen_key(feed_url), default=[]))
+    raw = kv_rmw_json(conn, seen_key(feed_url), list, default=[])
+    return list(raw)
 
 
-def _record_seen(conn: Any, feed_url: str, guids: list[str]) -> None:
-    """Append new guids, cap the stored list at 200 (oldest evicted first)."""
-    with tx(conn):
-        seen = _seen_guids(conn, feed_url)
-        updated = seen + list(guids)
-        if len(updated) > DEDUPE_WINDOW:
-            updated = updated[-DEDUPE_WINDOW:]
-        kv_set_json(conn, seen_key(feed_url), updated)
-        kv_set_json(conn, url_key(feed_url), feed_url)
+def _append_seen(conn: Any, feed_url: str, guids: list[str]) -> None:
+    """Locked rmw: append guids, cap FIFO at DEDUPE_WINDOW, map digest→URL.
+
+    The read-modify-write runs under db.py's ``_WRITE_LOCK``, so concurrent
+    asyncio.to_thread workers cannot interleave or open a nested
+    transaction — no ``OperationalError`` escapes (FIX-B)."""
+
+    def _update(current: Any) -> list[str]:
+        seen = list(current) if isinstance(current, list) else []
+        seen.extend(guids)
+        if len(seen) > DEDUPE_WINDOW:
+            seen = seen[-DEDUPE_WINDOW:]
+        return seen
+
+    kv_rmw_json(conn, seen_key(feed_url), _update, default=[])
+    kv_rmw_json(conn, url_key(feed_url), lambda _: feed_url, default=feed_url)
 
 
 # --- filtered fetch (core, testable without network) ----------------------------
@@ -215,6 +301,7 @@ def _fetch_filtered(
         raise ValueError("max_items must be >= 0")
     items: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
+    skipped = 0
     for url in feed_urls:
         try:
             parsed = parser(url)
@@ -225,19 +312,26 @@ def _fetch_filtered(
             )
             continue
         seen = set(_seen_guids(conn, url))
-        new: list[str] = []
         feed_items: list[dict[str, Any]] = []
         for idx, entry in enumerate(entries):
             shaped = _shape_item(entry, url, idx)
+            if shaped is None:  # linkless — cannot be a valid source
+                skipped += 1
+                continue
             if shaped["guid"] in seen:
                 continue
-            new.append(shaped["guid"])
             feed_items.append(shaped)
-        _record_seen(conn, url, new)
-        items.extend(feed_items)
-    items.sort(key=lambda row: row.get("published") or "", reverse=True)
-    items = items[:max_items] if max_items >= 0 else []
-    return {"items": items, "errors": errors}
+        # deliver-first dedupe: truncate before recording, so items beyond
+        # max_items stay fresh for the next call; max_items=0 records nothing.
+        feed_items.sort(key=lambda row: row["_time_key"], reverse=True)
+        returned = feed_items[:max_items] if max_items else []
+        _append_seen(conn, url, [row["guid"] for row in returned])
+        for row in returned:
+            row.pop("_time_key", None)
+        items.extend(returned)
+    items.sort(key=lambda row: row.pop("_time_key", (float("-inf"), 1)), reverse=True)
+    items = items[:max_items] if max_items else []
+    return {"items": items, "errors": errors, "skipped": skipped}
 
 
 # --- public tools ----------------------------------------------------------------
@@ -266,14 +360,18 @@ def fetch_news(
     """Deduped news items for one symbol: its feeds + Google News query feed.
 
     Unknown/allowlist-out symbol ⇒ ValueError (§11). Network failures become
-    structured ``errors`` rows; deduped-out guid counts are summarized.
+    structured ``errors`` rows; linkless entries are counted in ``skipped``.
     """
     normalized = normalize_symbol(symbol)
     if not cfg.is_allowed(str(normalized)):
         raise ValueError(f"symbol not in config allowlist: {symbol!r}")
     started = time.monotonic()
     own = list(cfg.feeds_for(str(normalized)))
-    feeds = [*own, google_news_feed(str(normalized))]
+    feeds = [
+        *own,
+        google_news_feed(str(normalized)),
+        yahoo_ticker_feed(str(normalized)),
+    ]
     result = _fetch_filtered(conn, feeds, max_items, parse_feed=parse_feed)
     if audit is not None:
         audit.log(
@@ -287,6 +385,7 @@ def fetch_news(
         "count": len(result["items"]),
         "errors": result["errors"],
         "items": result["items"],
+        "skipped": result["skipped"],
     }
 
 
@@ -312,6 +411,7 @@ def fetch_sector_news(
         "count": len(result["items"]),
         "errors": result["errors"],
         "items": result["items"],
+        "skipped": result["skipped"],
     }
 
 
