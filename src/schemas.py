@@ -19,6 +19,7 @@ This module is the S03 boundary: no LLM client, no DB import, pure schema.
 from __future__ import annotations
 
 import re
+import unicodedata
 from decimal import Decimal
 from types import TracebackType
 from typing import Annotated, Any, Final, Literal
@@ -40,6 +41,7 @@ __all__ = [
     "Proposal",
     "SectorBrief",
     "find_injection",
+    "normalize_for_screening",
     "parse_brief",
     "screening",
     "screening_enabled",
@@ -152,26 +154,69 @@ INJECTION_PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
 _URL_SCHEME_PREFIXES: Final[tuple[str, ...]] = ("http://", "https://")
 
 #: Reasons classified as **directive-style** markers (URL/link directives).
-#: Briefs legitimately embed plain URLs in body fields, so LLM-authored body
-#: fields skip exactly these — structure- and instruction-level markers
-#: (code fences, imperative overrides, HTML/script tags) are never skipped.
-DIRECTIVE_STYLE: Final[frozenset[str]] = frozenset(
-    {"markdown link/image directive", "markdown reference-style link"}
+#: Briefs legitimately embed plain URLs in body fields, so only the inline
+#: ``](``( form — where the URL sits inside the match) is skipped there.
+#: Reference-style ``][`` stays rejected: its URL lives in the separate
+#: reference definition, so ``][`` has no legitimate inline use.
+DIRECTIVE_STYLE: Final[frozenset[str]] = frozenset({"markdown link/image directive"})
+
+#: Invisible/ambiguous-format characters that keep text readable to the
+#: downstream LLM while hiding markers from a human (the §5.2 obfuscation
+#: channel): zero-width spaces/joiners, soft hyphen, BOMs, bidi controls,
+#: invisible math operators and CJK-format functionals.
+_INVISIBLE_STRIP: Final[str] = "".join(
+    dict.fromkeys(
+        "\u00ad\u034f\u180e\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e"
+        "\u2060\u2061\u2062\u2063\u2064\u206a\u206b\u206c\u206d\u206e\u206f\ufeff"
+        "\uffa0\ufffe\uffff"
+    )
 )
+
+#: Cyrillic letters are the classic Latin homoglyph set (a/e/o/p/c/x/i-forms,
+#: capital Ge/Ukrainian I and friends).
+#: A field mixing Latin letters with Cyrillic is a homoglyph-obfuscation
+#: attempt, not prose (NFKC cannot transliterate across scripts); this is
+#: screened as a rule, not stripped.
+_CYRILLIC_RE: Final[re.Pattern[str]] = re.compile("[\u0400-\u04ff]")
+_LATIN_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]")
+
+
+def normalize_for_screening(text: str) -> str:
+    """Collapse LLM-obfuscation tricks into plain text for marker matching.
+
+    Two passes (§5.2): first the standard ``NFKC`` normalization collapses
+    visually-identical look-alikes (fullwidth "IGNORE" -> "IGNORE"), then
+    invisible/ambiguous-format characters (zero-width spaces and joiners,
+    soft hyphen, BOMs, bidi controls) are removed so word-boundary regexes
+    match the text exactly as the human reads it.
+    """
+    folded = unicodedata.normalize("NFKC", text)
+    return folded.translate({ord(c): None for c in _INVISIBLE_STRIP})
 
 
 def find_injection(text: str, *, skip_directives: bool = False) -> str | None:
     """Return a human-readable reason if ``text`` is a suspicious payload.
 
-    Returns ``None`` when the text is clean. Directive-style matches (``](``,
-    ``][``) are skipped when ``skip_directives`` is set, so a body field that
-    legitimately embeds a URL still passes.
+    Returns ``None`` when the text is clean. The only inline ``](`` directive
+    match is skipped when ``skip_directives`` is set, so a body field that
+    legitimately embeds a URL still passes; reference-style ``][`` is
+    rejected in every field regardless. Matching always runs on
+    :func:`normalize_for_screening` output, so obfuscated imperative markers
+    (zero-width separators, homoglyphs, soft hyphens) cannot bypass it.
     """
+    normalized = normalize_for_screening(text)
     for pattern, reason in INJECTION_PATTERNS:
-        if pattern.search(text):
+        if pattern.search(normalized):
             if skip_directives and reason in DIRECTIVE_STYLE:
                 continue
             return f"{reason}: {text!r}"
+    # NFKC cannot transliterate across scripts, so a Cyrillic-Homoglyph
+    # override marker ("DISReGARD"-with-Cyrillic-e, "IGNORE"-with-Ukrainian-I)
+    # survives every keyword rule above. Latin prose never mixes scripts: any
+    # field containing both a Latin letter and a Cyrillic letter is a
+    # homoglyph-obfuscation attempt (§5.2) and is rejected wholesale.
+    if _CYRILLIC_RE.search(normalized) and _LATIN_WORD_RE.search(normalized):
+        return f"Cyrillic/Latin homoglyph mix: {text!r}"
     return None
 
 
@@ -366,10 +411,7 @@ class NewsBrief(_ContractStrict):
     ]
     headline: text_body(1, HEADLINE_MAX_LENGTH)
     """LLM-authored headline — plain URLs are allowed as data inside the body."""
-    affected_symbols: Annotated[
-        list[Annotated[str, Field(min_length=1, max_length=32)]],
-        Field(max_length=50),
-    ]
+    affected_symbols: Annotated[list[Text], Field(max_length=50)]
     direction: Literal["bullish", "bearish", "neutral"]
     confidence: Ratio = Field(ge=0, le=1)
     event_date: LenientDate | None = None
@@ -406,7 +448,8 @@ class SectorBrief(_ContractStrict):
     bias: Ratio = Field(ge=-1, le=1)
     confidence: Ratio = Field(ge=0, le=1)
     correlation_flags: TextList = []
-    fx_impact: Annotated[dict[str, Ratio], Field(max_length=10)] = {}
+    fx_impact: Annotated[dict[Text, Ratio], Field(max_length=10)] = {}
+
     """Currency → impact ratio (e.g. ``USD`` → -0.30 for USD-quoted names)."""
     calendar_risks: TextList = []
 
