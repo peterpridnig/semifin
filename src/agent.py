@@ -33,6 +33,9 @@ Clock = Callable[[], datetime]
 LLM_TRANSPORT = Callable[[JsonDict], JsonDict]
 TOOL_RUNNER = Callable[[str, JsonDict], JsonDict]
 
+_MAX_SCHEMA_REJECTS = 2
+"""Runtime-plan §4: two consecutive schema-rejects stop retrying a prompt."""
+
 
 class BaseAgent:
     """Config-driven agent: kind, symbol pin, tools, schema, model tier."""
@@ -134,11 +137,20 @@ class BaseAgent:
         return brief
 
     def run_brief(self, prompt: JsonDict) -> BaseModel:
-        """Full run: ≤ max_hops LLM turns (1 for analysts), event-bounded."""
-        for _ in range(max(1, self.max_hops)):
+        """Full run: ≤ max_hops LLM turns (1 for analysts), event-bounded.
+
+        Runtime-plan §4: two consecutive schema-rejects stop retrying this
+        prompt — the rejects are already dead-lettered by hop(); retries
+        here would only burn budget on a deterministic reject.
+        """
+        consecutive_rejects = 0
+        for attempt in range(max(1, self.max_hops)):
             brief = self._run_hop_bounded(prompt)
             if brief is not None:
                 return brief
+            consecutive_rejects = attempt + 1
+            if consecutive_rejects >= _MAX_SCHEMA_REJECTS:
+                break
         raise RuntimeError(
             f"{self.name}: no validated brief after {self.max_hops} hops"
         )

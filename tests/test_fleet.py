@@ -6,12 +6,16 @@ import asyncio
 import sqlite3
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from src.db import brief_latest
+from src import budget
+from src.agent import BaseAgent
+from src.db import brief_latest, dead_letter_list
 from src.db import open as open_db
 from src.fleet import MarketFleet, market_prompt
+from src.schemas import MarketBrief
 from tests.fakes.fake_clock import BASE, fake_clock
 from tests.fakes.fake_llm import FakeLLM
 
@@ -170,3 +174,40 @@ def test_market_prompt_decimal_safety() -> None:
     p = market_prompt("MXL", _quote("MXL"), _history("MXL"), "1.09", BASE.isoformat())
     assert p["quote"]["price"] == "42.5"
     assert p["history_tail"][0]["close"] == "41.80"  # Decimal str, exact scale
+
+
+# --- agent loop: schema-reject burn stop (runtime plan §4) --------------------------
+
+
+def _always_reject_llm() -> FakeLLM:
+    bad = _brief("IFX.DE", regime="crash")  # regime outside enum ⇒ ValidationError
+    return FakeLLM([{"reply": bad}] * 20)
+
+
+def _reject_agent(conn: sqlite3.Connection, llm: FakeLLM) -> BaseAgent:
+    return BaseAgent(
+        name="MARK-IFX.DE",
+        kind="market",
+        model="m",
+        tier="B",
+        schema=MarketBrief,
+        tools={},
+        llm=llm,
+        conn=conn,
+        clock=fake_clock(),
+        max_hops=8,
+    )
+
+
+def test_two_consecutive_schema_rejects_stop_retrying(conn) -> None:
+    budget.set_clock(fake_clock())
+    llm = _always_reject_llm()
+    agent = _reject_agent(conn, llm)
+    prompt: dict[str, Any] = {"role": "market_analyst", "symbol": "IFX.DE"}
+    with pytest.raises(RuntimeError, match="no validated brief after 8 hops"):
+        agent.run_brief(prompt)
+    assert llm.calls == 2  # 2 consecutive rejects ⇒ stop this prompt (§4)
+    rejects = dead_letter_list(conn, agent="MARK-IFX.DE")
+    assert [r["reason"].startswith("schema-reject") for r in rejects] == [True] * 2
+    assert budget.llm_calls_used(conn, BASE) == 2  # only the 2 rejected hops
+

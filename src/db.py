@@ -203,6 +203,19 @@ def _kv_set_unlocked(conn: sqlite3.Connection, key: str, value: str) -> None:
     conn.execute("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", (key, value))
 
 
+def _kv_incr_if_below_unlocked(
+    conn: sqlite3.Connection, key: str, ceiling: int
+) -> int | None:
+    """Check-and-increment while the lock is already held (kv_incr_if_below)."""
+    row = conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+    current = int(row["value"]) if row else 0  # counter set-if-missing
+    if current >= ceiling:
+        return None
+    new_value = current + 1
+    _kv_set_unlocked(conn, key, str(new_value))
+    return new_value
+
+
 def kv_get(
     conn: sqlite3.Connection, key: str, default: str | None = None
 ) -> str | None:
@@ -578,3 +591,14 @@ def dead_letter_write(
 def kv_set(conn: sqlite3.Connection, key: str, value: str) -> None:
     with _WRITE_LOCK:
         _kv_set_unlocked(conn, key, value)
+
+
+def kv_incr_if_below(conn: sqlite3.Connection, key: str, ceiling: int) -> int | None:
+    """Locked check-and-increment for budget counters (§6.3): new value or None.
+
+    Read, cap-compare and write share one _WRITE_LOCK hold, so concurrent
+    callers can never both slip past the cap (the separate kv_get_int →
+    compare → kv_set_int dance was racy — try_consume overspend, S07).
+    """
+    with _WRITE_LOCK:
+        return _kv_incr_if_below_unlocked(conn, key, ceiling)

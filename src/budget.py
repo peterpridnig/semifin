@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO
 
-from src.db import kv_get_int, kv_set, kv_set_int
+from src.db import kv_get_int, kv_incr_if_below, kv_set, kv_set_int
 
 # --- ladder states -------------------------------------------------
 
@@ -75,15 +75,11 @@ def max_llm_calls(conn: sqlite3.Connection) -> int:
 def try_consume(conn: sqlite3.Connection, ts: datetime | None = None) -> bool:
     """Reserve one LLM call in this hour bucket. False ⇒ ladder cuts spend.
 
-    Counter is set-if-missing (first caller stamps 1), else incremented —
-    single-writer callers (base agent per hop) keep this race-free.
+    Check-and-increment is atomic (one _WRITE_LOCK hold in
+    kv_incr_if_below): concurrent hops can never both pass the cap check.
     """
     key = f"llm_calls_used_{hour_bucket(ts)}"
-    used = kv_get_int(conn, key, 0) or 0
-    if used >= max_llm_calls(conn):
-        return False
-    kv_set_int(conn, key, used + 1)
-    return True
+    return kv_incr_if_below(conn, key, max_llm_calls(conn)) is not None
 
 
 def ladder_state(conn: sqlite3.Connection, ts: datetime | None = None) -> LadderState:

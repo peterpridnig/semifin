@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Any
 
 from src.agent import BaseAgent
-from src.db import brief_write
+from src.db import brief_write, dead_letter_write
 from src.schemas import MarketBrief
 
 JsonDict = dict[str, Any]
@@ -76,15 +76,27 @@ class MarketFleet:
         briefs: dict[str, MarketBrief] = {}
         for sym, res in zip(self.symbols, results, strict=True):
             if isinstance(res, BaseException):
-                continue  # logged inside _run_one; wave stays bounded
+                continue  # dead-lettered inside _run_one; wave stays bounded
             briefs[sym] = res
         return briefs
 
     async def _run_one(self, symbol: str, prompt: JsonDict) -> MarketBrief:
         agent = self.agents[symbol]
-        model = await asyncio.wait_for(
-            asyncio.to_thread(agent.run_brief, prompt), timeout=self.timeout_s
-        )
+        try:
+            model = await asyncio.wait_for(
+                asyncio.to_thread(agent.run_brief, prompt), timeout=self.timeout_s
+            )
+        except Exception as exc:
+            # gather(return_exceptions=True) swallows this otherwise — record
+            # it via the existing dead_letter schema so failures are visible.
+            dead_letter_write(
+                self.conn,
+                ts=self.clock().isoformat(timespec="seconds"),
+                agent=agent.name,
+                reason=f"fleet-exception: {type(exc).__name__}",
+                payload={"symbol": symbol, "error": str(exc)[:200]},
+            )
+            raise
         if not isinstance(model, MarketBrief):
             model = MarketBrief.model_validate(model.model_dump())
         brief = model

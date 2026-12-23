@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 
 import pytest
@@ -52,6 +53,43 @@ def test_counter_resets_per_hour_bucket(conn: sqlite3.Connection) -> None:
     assert budget.try_consume(conn, t2) is True
     assert budget.llm_calls_used(conn, t2) == 1
     assert budget.llm_calls_used(conn, t1) == 2  # old bucket intact
+
+
+def test_concurrent_try_consume_never_overspends() -> None:
+    """TOCTOU regression: N threads racing try_consume stop exactly at cap.
+
+    The old get→check→set spanned three lock acquisitions and overspent
+    under thread contention (S07 fleet waves); kv_incr_if_below makes the
+    check-and-increment a single lock hold.
+    """
+    c = open_db(Path(":memory:"), check_same_thread=False)
+    try:
+        budget.set_clock(fake_clock())
+        c.execute("INSERT OR REPLACE INTO kv VALUES ('max_llm_calls_per_hour','10')")
+        cap = budget.max_llm_calls(c)
+        assert cap == 10
+
+        per_thread, threads_n = 20, 4
+        allowed: list[bool] = []
+        lock = threading.Lock()
+
+        def worker() -> None:
+            local = [budget.try_consume(c, BASE) for _ in range(per_thread)]
+            with lock:
+                allowed.extend(local)
+
+        threads = [threading.Thread(target=worker) for _ in range(threads_n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        granted = allowed.count(True)
+        assert threads_n * per_thread >= cap  # contention actually possible
+        assert granted == cap == budget.llm_calls_used(c)  # no overspend
+    finally:
+        budget.set_clock(budget._utc_now)
+        c.close()
 
 
 # --- ladder --------------------------------------------------------------------------------
