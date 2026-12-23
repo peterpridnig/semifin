@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
@@ -130,14 +131,22 @@ def default_path() -> Path:
     return _DEFAULT_PATH
 
 
-def open(path: Path | str | None = None) -> sqlite3.Connection:
+_WRITE_LOCK = threading.Lock()
+
+
+def open(
+    path: Path | str | None = None, *, check_same_thread: bool = True
+) -> sqlite3.Connection:
     """Open the state DB: WAL on, foreign keys on, schema initialized.
 
     Idempotent — safe to call on every run and concurrently in tests.
+    `check_same_thread=False` opts into cross-thread use (agent worker
+    threads share the single-writer connection; calls are serialized by the
+    supervisor, runtime plan §6).
     """
     path = Path(path) if path else default_path()
     path.parent.mkdir(parents=True, exist_ok=True)  # data/ is git-ignored (§9)
-    conn = sqlite3.connect(path, isolation_level=None)
+    conn = sqlite3.connect(path, isolation_level=None, check_same_thread=check_same_thread)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
@@ -190,15 +199,17 @@ def tx(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
 # so the supervisor's ladder logic never parses floats.
 
 
-def kv_set(conn: sqlite3.Connection, key: str, value: str) -> None:
+def _kv_set_unlocked(conn: sqlite3.Connection, key: str, value: str) -> None:
     conn.execute("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)", (key, value))
 
 
 def kv_get(
     conn: sqlite3.Connection, key: str, default: str | None = None
 ) -> str | None:
-    row = conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
-    return row["value"] if row else default
+    """Locked read: agent worker threads read the shared connection."""
+    with _WRITE_LOCK:
+        row = conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
 
 
 def kv_set_int(conn: sqlite3.Connection, key: str, value: int) -> None:
@@ -274,7 +285,7 @@ def money(text: str | None) -> Decimal | None:
 # --- heartbeats: supervisor freezes an agent after 2 misses (runtime-plan §4) ----
 
 
-def heartbeat_write(
+def _heartbeat_write_unlocked(
     conn: sqlite3.Connection, agent: str, ts: str, status: str, detail: str | None = None
 ) -> None:
     """Append a heartbeat row (called after every LLM hop, runtime-plan §4)."""
@@ -303,7 +314,7 @@ def heartbeats_recent(conn: sqlite3.Connection, agent: str | None = None, limit:
 # --- briefs: MarketBrief/NewsBrief/SectorBrief JSON rows (§10) -------------------
 
 
-def brief_write(conn: sqlite3.Connection, kind: str, ts: str, payload: dict) -> int:
+def _brief_write_unlocked(conn: sqlite3.Connection, kind: str, ts: str, payload: dict) -> int:
     """Insert a validated brief (pydantic-checked by the caller, S03)."""
     cur = conn.execute(
         "INSERT INTO briefs (kind, ts, json) VALUES (?, ?, ?)",
@@ -412,7 +423,7 @@ def proposal_list(
 
 # --- dead_letter: schema-rejected LLM outputs (incl. injection strings) -----------
 
-def dead_letter_write(
+def _dead_letter_write_unlocked(
     conn: sqlite3.Connection, ts: str, agent: str, reason: str, payload: dict
 ) -> int:
     """Store the rejected output verbatim for later inspection; never rendered."""
@@ -535,3 +546,35 @@ def depot_snapshot_replace(
 def depot_snapshot_get(conn: sqlite3.Connection) -> dict[str, str]:
     rows = conn.execute("SELECT key, value FROM depot_snapshot ORDER BY key").fetchall()
     return {r["key"]: r["value"] for r in rows}
+
+
+# --- cross-thread write serialization ------------------------------------------------------
+# Agents write from asyncio.to_thread workers sharing one single-writer
+# connection (runtime plan §6). sqlite3 Connection.isolation_level=None +
+# shared prepared-statement cache is not reliably thread-safe; serialize all
+# helper writes on one lock. Callers needing multi-statement atomicity use
+# the existing `tx` context manager on the supervisor thread only.
+
+
+def heartbeat_write(
+    conn: sqlite3.Connection, agent: str, ts: str, status: str, detail: str | None = None
+) -> None:
+    with _WRITE_LOCK:
+        _heartbeat_write_unlocked(conn, agent, ts, status, detail)
+
+
+def brief_write(conn: sqlite3.Connection, kind: str, ts: str, payload: dict) -> int:
+    with _WRITE_LOCK:
+        return _brief_write_unlocked(conn, kind, ts, payload)
+
+
+def dead_letter_write(
+    conn: sqlite3.Connection, ts: str, agent: str, reason: str, payload: dict
+) -> int:
+    with _WRITE_LOCK:
+        return _dead_letter_write_unlocked(conn, ts, agent, reason, payload)
+
+
+def kv_set(conn: sqlite3.Connection, key: str, value: str) -> None:
+    with _WRITE_LOCK:
+        _kv_set_unlocked(conn, key, value)

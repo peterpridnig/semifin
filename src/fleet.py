@@ -1,0 +1,134 @@
+"""Market-analyst fleet (§4.1, S07*): one pinned BaseAgent per symbol."""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from collections.abc import Callable
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+
+from src.agent import BaseAgent
+from src.db import brief_write
+from src.schemas import MarketBrief
+
+JsonDict = dict[str, Any]
+Clock = Callable[[], datetime]
+
+
+class MarketFleet:
+    """Spawns one symbol-pinned MARK agent per symbol; runs them concurrently.
+
+    The whole fan-out is bounded by the slowest instance (`asyncio.gather`);
+    each instance's hop is bounded by its per-agent timeout (BaseAgent).
+    """
+
+    def __init__(
+        self,
+        symbols: list[str],
+        *,
+        model: str,
+        tier: str,
+        tools_factory: Callable[[str], dict],
+        llm_factory: Callable[[str], Any] | None = None,
+        conn: sqlite3.Connection,
+        clock: Clock | None = None,
+        timeout_s: float = 300.0,
+    ) -> None:
+        if not symbols:
+            raise ValueError("fleet needs at least one symbol")
+        self.symbols = list(symbols)
+        self.conn = conn
+        self.clock = clock or (lambda: datetime.now(UTC))
+        self.timeout_s = timeout_s
+
+        def default_llm(symbol: str) -> Any:
+            raise ValueError("no LLM transport configured (tests inject FakeLLM)")
+
+        self.agents: dict[str, BaseAgent] = {}
+        for sym in self.symbols:
+            self.agents[sym] = BaseAgent(
+                name=f"MARK-{sym}",
+                kind="market",
+                model=model,
+                tier=tier,
+                schema=MarketBrief,
+                tools=tools_factory(sym),
+                llm=llm_factory(sym) if llm_factory else default_llm(sym),
+                conn=self.conn,
+                clock=self.clock,
+                hop_timeout_s=self.timeout_s,
+            )
+
+    async def run_wave(
+        self, prompt_builder: Callable[[str], JsonDict]
+    ) -> dict[str, MarketBrief]:
+        """One concurrent wave → brief per symbol; failures skip that symbol.
+
+        A removed symbol mid-flight still finishes (§5.1: no mid-flight
+        cancel) — the roster is only re-read on the *next* wave.
+        """
+        results = await asyncio.gather(
+            *(self._run_one(sym, prompt_builder(sym)) for sym in self.symbols),
+            return_exceptions=True,
+        )
+        briefs: dict[str, MarketBrief] = {}
+        for sym, res in zip(self.symbols, results, strict=True):
+            if isinstance(res, BaseException):
+                continue  # logged inside _run_one; wave stays bounded
+            briefs[sym] = res
+        return briefs
+
+    async def _run_one(self, symbol: str, prompt: JsonDict) -> MarketBrief:
+        agent = self.agents[symbol]
+        model = await asyncio.wait_for(
+            asyncio.to_thread(agent.run_brief, prompt), timeout=self.timeout_s
+        )
+        if not isinstance(model, MarketBrief):
+            model = MarketBrief.model_validate(model.model_dump())
+        brief = model
+        brief_write(
+            self.conn,
+            kind="market",
+            ts=brief.created_ts,
+            payload=brief.model_dump(mode="json"),
+        )
+        return brief
+
+
+def market_prompt(
+    symbol: str,
+    quote: JsonDict,
+    history_tail: list[JsonDict],
+    fx: str | None,
+    now: str,
+) -> JsonDict:
+    """§4.1 prompt: fixed skeleton; the LLM never picks input sources."""
+    return {
+        "role": "market_analyst",
+        "symbol": symbol,
+        "as_of": now,
+        "quote": {
+            "price": _dec2s(quote.get("price")),
+            "currency": quote.get("currency"),
+            "market_state": quote.get("market_state", "unknown"),
+        },
+        "history_tail": [
+            {"ts": h["ts"], "close": _dec2s(h["close"])} for h in history_tail
+        ],
+        "fx_eurusd": fx,
+        "task": (
+            "Return MarketBrief JSON only: regime (crisis/normal/calm), "
+            "direction, bias -1..1, confidence 0..1, levels dict, flags list. "
+            "Levels must come from the quoted history, never invented."
+        ),
+    }
+
+
+def _dec2s(v: Any) -> str | None:
+    if v is None:
+        return None
+    if isinstance(v, Decimal):
+        return str(v)
+    return str(v)
