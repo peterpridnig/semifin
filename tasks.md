@@ -38,3 +38,6 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 - 2026-12-23 — M1 opened: token meter baseline 31.7% weekly (glm-5.3-flash
   4,828 req); S01/S02/S03 dispatched on fresh lanes (reasoning: high);
   warn-thresholds = weekly +5% steps.
+- 2026-12-23 — S04b done (budget plumbing, 12 tests, gate 197 green);
+  **M1 Stage A complete** (S01–S04b all ☑); pushed 862b6a2..c5c53eb to
+  origin/master. Token meter last reading 32.2% weekly (18:31).
