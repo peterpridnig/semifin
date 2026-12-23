@@ -12,7 +12,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S01 | Watchlist config + loader | gate✓+review✓ (fixes merged a376dda) | lane/config · W1 · ☑ | f6b0257 / 253a84f |
 | S02 | `src/db.py` SQLite tables | gate✓+review✓ (fixes merged b21da2e) | lane/db · W1 · ☑ | 50725fc / 705faac |
 | S03 | `src/schemas.py` pydantic | gate✓+security✓ (fixes merged 2720aa5) | lane/schema · W1 · ☑ | 5a168ba / 43f102e |
-| S04 | `src/candles.py` ingest | ☐ | master (serial) | — |
+| S04 | `src/candles.py` ingest | ◐ | master (serial) · integrator | — |
 | S04b | Model tiers + spend budget plumbing | ☐ | master (serial) | — |
 | S05 | `market_client.py` tools | ☐ | lane/tools | — |
 | S06 | `news_client.py` tools | ☐ | lane/tools | — |
