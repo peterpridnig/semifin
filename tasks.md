@@ -9,9 +9,9 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 
 | Step | Description | Status | Lane / agent | Commit |
 |---|---|---|---|---|
-| S01 | Watchlist config + loader | ☐ | lane/config | — |
-| S02 | `src/db.py` SQLite tables | ☐ | lane/db | — |
-| S03 | `src/schemas.py` pydantic | ☐ | lane/schema | — |
+| S01 | Watchlist config + loader | ◐ | lane/config · W1 | — |
+| S02 | `src/db.py` SQLite tables | ◐ | lane/db · W1 | — |
+| S03 | `src/schemas.py` pydantic | ◐ | lane/schema · W1 | — |
 | S04 | `src/candles.py` ingest | ☐ | master (serial) | — |
 | S04b | Model tiers + spend budget plumbing | ☐ | master (serial) | — |
 | S05 | `market_client.py` tools | ☐ | lane/tools | — |
@@ -35,7 +35,6 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 ## Log
 
 - 2026-12-22 — board created; Stage A wave opened (S01/S02/S03 lanes).
-- 2026-12-22 — Stage A wave 1 cancelled (agents produced no output; venv
-  was broken at dispatch). State reset to board-start: worktrees removed,
-  lane branches deleted (local + origin). Ready for relaunch with
-  reasoning-effort-high implementer briefs.
+- 2026-12-23 — M1 opened: token meter baseline 31.7% weekly (glm-5.3-flash
+  4,828 req); S01/S02/S03 dispatched on fresh lanes (reasoning: high);
+  warn-thresholds = weekly +5% steps.
