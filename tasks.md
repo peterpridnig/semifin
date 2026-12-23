@@ -21,7 +21,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S08 | News analyst agent | gate✓ 350 (review pending) | lane/agents-news · ☑ | 929e557 (merged) |
 | S08d | `depot_client.py` read-only context | gate✓ 343 (review pending) | lane/agents · ☑ | f334105 (merged) |
 | S08b | Sector analyst agent | gate✓ 357 (review pending) | lane/agents-sector · ☑ | 344e2d5 (merged 580b76a) |
-| S09 | Merge barrier + proposal builder | ☐ | lane/builder | — |
+| S09 | Merge barrier + proposal builder | gate✓ 390 (review pending) | lane/builder · ☑ | pending-merge |
 | S10 | `scripts/agent.py` CLI | ☐ | lane/clients | — |
 | S11 | OpenPaw push hop | ☐ | lane/clients | — |
 | S10b | `screen_candidates()` tool | ☐ | lane/scout | — |
@@ -55,3 +55,6 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   (S05–S08d all merged).**
 - 2026-12-23 — token meter last reading 43.8% weekly (19:20, glm-5.3-flash
   6,201 req); next warn level 48.3%.
+- 2026-12-23 — S09 done on lane/builder: decision builder + renderer +
+  propose CLI (33 new tests, gate 390 green, ruff/black clean); commit
+  pending-merge.
