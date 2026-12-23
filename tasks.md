@@ -15,9 +15,9 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S04 | `src/candles.py` ingest | gate✓+review✓ (fixes e6b6b01, live re-check clean) | master (serial) · ☑ | 20b3781 / e6b6b01 |
 | S04b | Model tiers + spend budget plumbing | ☑ | master (serial) · integrator · ☑ | c5c53eb |
 | S05 | `market_client.py` tools | gate✓+review✓ (fixes merged 4a3e68e) | lane/client-mkt · ☑ | c3faf87 / 4a3e68e |
-| S06 | `news_client.py` tools | gate✓ (review: deliver-first dedupe + 3 fixes in flight) | lane/client-news · ☑ | d7fa50c |
-| S07 | Market-analyst fleet + base agent | gate✓ (review: budget TOCTOU + reject-burn fixes in flight) | master (integrator, wave B2 base) · ☑ | aaad06d |
-| S08c | Depot + risk modules | gate✓ (review: R1 scope/basis + R8 config fixes in flight) | lane/depot-risk · ☑ | 01c306e (merged 944812c) |
+| S06 | `news_client.py` tools | gate✓+review✓ (fixes merged 7da375a) | lane/client-news · ☑ | d7fa50c / 7da375a |
+| S07 | Market-analyst fleet + base agent | gate✓+review✓ (fixes 1e3c8d0: TOCTOU + 2-strike rejects) | master (integrator, wave B2 base) · ☑ | aaad06d / 1e3c8d0 |
+| S08c | Depot + risk modules | gate✓+review✓ (fixes merged aae718f) | lane/depot-risk · ☑ | 01c306e / aae718f |
 | S08 | News analyst agent | ☐ | lane/agents | — |
 | S08d | `depot_client.py` read-only context | ☐ | lane/agents | — |
 | S08b | Sector analyst agent | ☐ | lane/agents | — |
