@@ -16,6 +16,8 @@ import hashlib
 import importlib.util
 import os
 import sqlite3
+import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -40,6 +42,7 @@ from src.supervisor import (
     KEY_WATCHLIST_HASH,
     MARKET_INTERVAL,
     RUN_KINDS,
+    TIMEOUTS,
     Supervisor,
     SupervisorWire,
     TimerTable,
@@ -408,7 +411,7 @@ def test_watchlist_add_spawns_timer_and_warms_up(
     cfg_path.write_text(_yaml(["IFX.DE", "MXL"]), encoding="utf-8")
     _bump_mtime(cfg_path)
 
-    assert sup.refresh_watchlist() is True
+    assert asyncio.run(sup.refresh_watchlist_async()) is True
     assert sup.roster == ["IFX.DE", "MXL"]
     name = market_timer_name("MXL")
     assert sup.timers.intervals[name] == MARKET_INTERVAL
@@ -436,6 +439,7 @@ def test_watchlist_remove_retires_and_keeps_history(
     cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
     _bump_mtime(cfg_path)
 
+    # no add: the removal applies via the sync path, no warm-up needed
     assert sup.refresh_watchlist() is True
     assert sup.roster == ["IFX.DE"]
     assert market_timer_name("MXL") not in sup.timers.intervals
@@ -455,7 +459,7 @@ def test_watchlist_invalid_keeps_last_good_and_warns_once(
     bad = "watchlist: []\nsector:\n  name: x\n  keywords: [k]\n"
     cfg_path.write_text(bad, encoding="utf-8")
     _bump_mtime(cfg_path)
-    assert sup.refresh_watchlist() is False  # rejected, roster kept
+    assert asyncio.run(sup.refresh_watchlist_async()) is False  # rejected, roster kept
     assert sup.roster == ["IFX.DE"]
     assert market_timer_name("IFX.DE") in sup.timers.intervals
     assert (
@@ -480,14 +484,20 @@ def test_watchlist_recovers_after_invalid_change(
     sup = _make_supervisor(conn, cfg_path, clock=_Clock(T0))
     cfg_path.write_text("watchlist: []\n", encoding="utf-8")
     _bump_mtime(cfg_path)
-    sup.refresh_watchlist()
+    asyncio.run(sup.refresh_watchlist_async())
 
     cfg_path.write_text(_yaml(["MXL"]), encoding="utf-8")
     _bump_mtime(cfg_path)
+    # hermetic (Stage-D review MED-2): the recovery add must never touch
+    # candles.ingest_symbol/yfinance — the wire seam answers instead.
+    sup.wire.ingest = lambda symbol: 2  # type: ignore[method-assign]
 
-    assert sup.refresh_watchlist() is True
+    assert asyncio.run(sup.refresh_watchlist_async()) is True
     assert sup.roster == ["MXL"]
-    assert sup.wire.ingest is None  # no crash without an ingest seam
+    warm = _beats(conn, "MARK-MXL")
+    assert (
+        warm and warm[0]["status"] == "ok" and "warm-up: 2 1d bars" in warm[0]["detail"]
+    )
     assert (
         kv_get(conn, KEY_WATCHLIST_HASH)
         == hashlib.sha256(cfg_path.read_bytes()).hexdigest()
@@ -504,7 +514,7 @@ def test_watchlist_unchanged_content_never_applies(
     sup = _make_supervisor(conn, cfg_path, clock=_Clock(T0))
     _bump_mtime(cfg_path)  # mtime alone is not a content change
 
-    assert sup.refresh_watchlist() is False
+    assert sup.refresh_watchlist() is False  # nothing to apply
     assert conn.execute("SELECT COUNT(*) FROM heartbeats").fetchone()[0] == 0
 
 
@@ -666,6 +676,49 @@ def test_push_spawns_one_shot_per_file(
     assert statuses == ["ok", "skipped"]
 
 
+def test_push_skip_exit_code_beats_skipped_not_sent(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """openpaw_send exit 2 (fire-discipline skip) logs a skip, not 'sent'."""
+    sup = _make_supervisor(
+        conn, tmp_cfg_path(tmp_path), clock=_Clock(T0), push_program=["python", "s.py"]
+    )
+    _spawn_recording(monkeypatch, [0, 2])
+    kv_set(conn, KEY_PUSH_ENABLED, "1")
+    written = [
+        ("IFX.DE", "BUY", _mkfile(tmp_path, "s1-IFX.DE.md")),
+        ("MXL", "BUY", _mkfile(tmp_path, "s1-MXL.md")),
+    ]
+
+    spawned = asyncio.run(sup.push_non_hold(written))
+
+    assert spawned == 2
+    beats = {r["status"]: r for r in _beats(conn, "PUSH")}
+    assert set(beats) == {"ok", "skipped"}
+    detail = beats["skipped"]["detail"] or ""
+    assert "fire-discipline skip" in detail
+    ok_beat = next(r for r in _beats(conn, "PUSH") if r["status"] == "ok")
+    assert "sent" in (ok_beat["detail"] or "")
+
+
+def test_push_args_default_uses_repo_root_absolute_script(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No push_program ⇒ argv carries the repo-root-absolute path (MED-3)."""
+    sup = _make_supervisor(conn, tmp_cfg_path(tmp_path), clock=_Clock(T0))
+    calls = _spawn_recording(monkeypatch, [0])
+    kv_set(conn, KEY_PUSH_ENABLED, "1")
+    written = [("IFX.DE", "BUY", _mkfile(tmp_path, "m-IFX.DE.md"))]
+
+    asyncio.run(sup.push_non_hold(written))
+
+    assert calls[0][:3] == [
+        sys.executable,
+        str(sup.repo_root / "scripts" / "openpaw_send.py"),
+        "--file",
+    ]
+
+
 def tmp_cfg_path(tmp_path: Path) -> Path:
     cfg_path = tmp_path / "watchlist.yaml"
     cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
@@ -734,3 +787,141 @@ def test_run_once_rejects_unknown_kind(conn: sqlite3.Connection, tmp_cfg: Path) 
     with pytest.raises(ValueError, match="unknown kind"):
         asyncio.run(sup.run_once("board"))
     assert sorted(RUN_KINDS) == ["market", "news", "proposal", "scout", "sector"]
+
+
+# --------------------------------------------------------------------------- #
+# Stage-D fixes: per-finding regression tests                                  #
+# --------------------------------------------------------------------------- #
+
+
+def test_run_once_proposal_failure_beats_error_not_traceback(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LOW-b: a proposal build failure is a miss-beat, not a loop escape."""
+    module = _load_propose(monkeypatch, tmp_path)
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    sup = _make_supervisor(
+        conn, cfg_path, clock=_Clock(T0), propose_module=module, repo_root=tmp_path
+    )
+
+    def boom(*_a: Any, **_kw: Any) -> list[tuple[str, str, Path]]:
+        raise RuntimeError("depot read exploded")
+
+    monkeypatch.setattr(sup, "run_proposal_cycle", boom)
+    out = asyncio.run(sup.run_once("proposal"))
+    assert "error" in out and "depot read exploded" in out["error"]
+    beats = _beats(conn, "PROPOSAL")
+    assert beats and beats[0]["status"] == "error"
+    assert "RuntimeError" in (beats[0]["detail"] or "")
+    # a missed cycle still marks the timer so the §5 miss counter advances
+    assert sup.timers.miss_count["proposal"] == 1
+
+
+def test_run_once_news_respects_kind_disabled(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LOW-b: enabled.NEWS:false short-circuits before any runner/budget use."""
+    cfg_path = tmp_path / "disabled.yaml"
+    cfg_path.write_text(
+        _yaml(["IFX.DE"]) + "enabled:\n  NEWS: false\n", encoding="utf-8"
+    )
+    calls: list[str] = []
+
+    async def fake_runner(_agent: Any) -> None:
+        calls.append("news")
+
+    wire = SupervisorWire(
+        market_tools_factory=lambda _s: {},
+        news_runner=fake_runner,
+        sector_runner=fake_runner,
+    )
+    sup = _make_supervisor(conn, cfg_path, clock=_Clock(T0), wire=wire)
+    assert sup._kind_enabled("news") is False
+    out = asyncio.run(sup.run_once("news"))
+    assert out == {"skipped": "disabled"}
+    assert calls == []  # §6.3: the analyst runner never starts
+    beats = _beats(conn, "NEWS")
+    assert beats and beats[0]["status"] == "skipped"
+
+
+def test_warmup_symbol_fake_ingest_beats_written(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MED-2: wire.ingest path never touches the network/yfinance."""
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE", "MXL"]), encoding="utf-8")
+    wire = SupervisorWire(market_tools_factory=lambda _s: {}, ingest=lambda _sym: 5)
+    sup = _make_supervisor(conn, cfg_path, clock=_Clock(T0), wire=wire)
+
+    asyncio.run(sup.warmup_symbol("MXL", T0))
+
+    beats = _beats(conn, "MARK-MXL")
+    assert beats and beats[0]["status"] == "ok"
+    assert "warm-up: 5 1d bars" in (beats[0]["detail"] or "")
+
+
+def test_warmup_symbol_timeout_warns_without_hanging(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MED-2: the None-ingest path is bounded by the market timeout (300s)."""
+
+    calls: list[tuple[Any, ...]] = []
+
+    def slow_ingest(candles_dir: Any, symbol: str, timeframe: Any) -> int:
+        calls.append((candles_dir, symbol, timeframe))
+        time.sleep(1.5)  # > monkeypatched timeout, < the real 300s
+
+    monkeypatch.setattr("src.candles.ingest_symbol", slow_ingest)
+    monkeypatch.setattr("src.supervisor.TIMEOUTS", {**TIMEOUTS, "market": 0.2})
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["MXL"]), encoding="utf-8")
+    wire = SupervisorWire(market_tools_factory=lambda _s: {})
+    sup = _make_supervisor(conn, cfg_path, clock=_Clock(T0), wire=wire)
+
+    started = time.monotonic()
+    asyncio.run(sup.warmup_symbol("MXL", T0))
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 5  # bounded wait, not the full slow_ingest sleep
+    assert calls and calls[0][1] == "MXL"
+    dead = dead_letter_list(conn, agent="supervisor")
+    assert any(
+        d["reason"] == "watchlist-warmup-failed" and "MXL" in str(d["json"])
+        for d in dead
+    )
+
+
+def test_cli_status_missing_db_is_polite_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """MED-1: status/watchlist with no DB ⇒ rc 1, message, no data/ created."""
+    cli = _load_cli()
+    missing = tmp_path / "state.db"
+    cfg_path = tmp_cfg_path(tmp_path)
+
+    for sub in ("status", "watchlist"):
+        assert cli.main([sub, "--db", str(missing), "--cfg", str(cfg_path)]) == 1
+        out = capsys.readouterr().out
+        assert f"no state DB at {missing}" in out
+    assert not (tmp_path / "data").exists()
+
+
+def test_cli_status_read_only_no_kv_write(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """MED-1: ro introspection writes nothing — kv stays exactly as seeded."""
+    cli = _load_cli()
+    db_path = tmp_path / "state.db"
+    cfg_path = tmp_cfg_path(tmp_path)
+    conn = open_db(db_path)
+    before = dict(conn.execute("SELECT key, value FROM kv").fetchall())
+    conn.close()
+
+    assert cli.main(["status", "--db", str(db_path), "--cfg", str(cfg_path)]) == 0
+    assert cli.main(["watchlist", "--db", str(db_path), "--cfg", str(cfg_path)]) == 0
+    capsys.readouterr()
+    conn = open_db(db_path)
+    after = dict(conn.execute("SELECT key, value FROM kv").fetchall())
+    conn.close()
+    assert before == after  # watchlist_hash mirror did not appear

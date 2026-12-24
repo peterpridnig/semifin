@@ -616,19 +616,23 @@ def expire_stale_proposals(
     if max_age_days < 0:
         raise ValueError(f"max_age_days must be ≥ 0, got {max_age_days}")
     cutoff = (now - timedelta(days=max_age_days)).isoformat(timespec="seconds")
-    stale = [
-        dict(r)
-        for r in conn.execute(
-            "SELECT * FROM proposals WHERE status = 'open' AND ts < ?"
-            " ORDER BY id ASC",
-            (cutoff,),
-        ).fetchall()
-    ]
-    for row in stale:
-        conn.execute(
-            "UPDATE proposals SET status = 'expired' WHERE id = ?",
-            (row["id"],),
-        )
+    # Stage-D review LOW-a: SELECT + flip under the module write lock, so
+    # the read-decide-write pair is atomic against every other db.py
+    # writer (connections here are autocommit; the lock is the tx barrier).
+    with _WRITE_LOCK:
+        stale = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM proposals WHERE status = 'open' AND ts < ?"
+                " ORDER BY id ASC",
+                (cutoff,),
+            ).fetchall()
+        ]
+        for row in stale:
+            conn.execute(
+                "UPDATE proposals SET status = 'expired' WHERE id = ?",
+                (row["id"],),
+            )
     return stale
 
 

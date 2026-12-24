@@ -96,21 +96,27 @@ Recipe 3 computes each brief's age in minutes next to its gate.
 ## Copy-paste recipes
 
 Idiom note: `MAX(id)` with bare columns is SQLite's documented
-single-row-per-group idiom (insertion order == `ts` order; both are
-ISO-8601 text). Rows are returned newest-first where it matters.
+single-row-per-group idiom — but it returns the *newest-inserted* row,
+and ids need not follow `ts` order (backfills, imports). When "latest"
+means newest `ts`, use a scoped max instead (recipe 3's pattern); recipe
+1 below does.
 
 ### 1. Latest brief per kind
 
 ```sqlite recipe
-SELECT kind, ts, json, MAX(id)
-FROM briefs
-GROUP BY kind
+SELECT kind, ts, json
+FROM briefs AS b
+WHERE b.id = (SELECT b2.id FROM briefs AS b2
+              WHERE b2.kind = b.kind
+              ORDER BY b2.ts DESC, b2.id DESC LIMIT 1)
 ORDER BY kind;
 ```
 
-Three rows (market / news / sector), newest `ts` + JSON payload of each
-kind. For market this is just the newest market row overall — market
-briefs are per-symbol, see recipe 2.
+Three rows (market / news / sector), the genuinely newest `ts` + JSON
+payload of each kind (the scoped-max twin of recipe 3 — a plain
+`GROUP BY kind` with `MAX(id)` would return the newest-*inserted* row,
+which can be stale after a backfill). For market this is just the newest
+market row overall — market briefs are per-symbol, see recipe 2.
 
 ### 2. Latest market brief for one symbol
 

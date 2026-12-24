@@ -34,7 +34,16 @@ HOWTO = ROOT / "docs" / "pull-howto.md"
 
 RECIPE_FENCE = re.compile(r"```sqlite recipe\n(.*?)```", re.DOTALL)
 
-NOW = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+# Relative-seed convention (Stage-D review HIGH-1): the fixture timestamps
+# are derived from the *real* clock at test runtime (never a pinned
+# wall-clock date), so the freshness-gate recipes (julianday('now')) and
+# the recipe-4 'today' filter stay valid on any day the suite runs. The
+# one absolute value kept is the depot payload's ``as_of`` string — it is
+# asserted verbatim as data, not compared against the clock.
+NOW = datetime.now(UTC).replace(microsecond=0)
+# ≥ today's UTC midnight so recipe 4 (ts >= strftime('%Y-%m-%dT00:00:00',
+# 'now')) matches it on the real run date regardless of the run time.
+TODAY_START = NOW.replace(hour=0, minute=0, second=1, microsecond=0)
 
 
 def _iso(dt: datetime) -> str:
@@ -118,7 +127,7 @@ def fixture_db(tmp_path: Path) -> Path:
     brief_write(conn, "sector", fresh, _sector_payload(fresh))
     proposal_write(
         conn,
-        ts=_iso(NOW - timedelta(minutes=30)),
+        ts=_iso(TODAY_START),
         symbol="IFX.DE",
         action="BUY",
         entry_zone="35.00-36.00",
@@ -220,9 +229,20 @@ def test_recipe_1_latest_brief_per_kind(fixture_db: Path) -> None:
     rows = conn.execute(sql).fetchall()
     conn.close()
     assert [r[0] for r in rows] == ["market", "news", "sector"]
-    for _kind, ts, json_text, _max_id in rows:
+    for _kind, ts, json_text in rows:
         assert isinstance(ts, str) and datetime.fromisoformat(ts)  # ISO text, §10
         assert json.loads(json_text)["schema_version"] == 2
+    # Newest-ts-per-kind contract (Stage-D review MED-4): the fixture seeds
+    # the fresh IFX.DE market brief *before* the older MXL one (id order
+    # ≠ ts order), so a GROUP BY kind + MAX(id) recipe would return the
+    # stale MXL row — the scoped max must return the newest ts.
+    market = next(r for r in rows if r[0] == "market")
+    assert json.loads(market[2])["symbol"] == "IFX.DE"
+    assert market[1] == _iso(NOW - timedelta(minutes=10))  # fresh ts wins
+    # every kind resolves to its newest seeded ts (10 min old, not 70)
+    by_kind = {r[0]: r[1] for r in rows}
+    for kind in ("news", "sector"):
+        assert by_kind[kind] == _iso(NOW - timedelta(minutes=10))
 
 
 def test_recipe_2_latest_market_brief_per_symbol(fixture_db: Path) -> None:

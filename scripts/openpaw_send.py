@@ -27,11 +27,19 @@ symbol come from the payload text (``PROPOSAL-ID:`` line / ``# Proposal
 no parseable proposal id, or when the DB is missing/unreadable, the push
 runs and nothing is persisted.
 
-Exit codes: 0 = reply received (or a discipline skip — logged only),
-1 = transport/protocol failure (or the
---dry-run tunnel command could not be formed); server-reported AI errors
-are printed to stderr and also exit 1 — §5.2 push failure is always a
-logged skip for the caller, never a crash.
+In-flight attempt marker (Stage-D review HIGH-2): right before the
+transport runs, ``push_attempt_<proposal_id>`` is persisted with the
+current timestamp; ``push_decision`` folds it into the hourly-cap state so
+a supervisor kill (or any crash) mid-hop still leaves the 1 h, per-day
+and per-proposal caps armed on the next run. On success the marker is
+overwritten with the final push ts alongside the other three keys; on
+failure it stays — the caps hold either way.
+
+Exit codes: 0 = reply received, 2 = fire-discipline skip (logged to
+stderr), 1 = transport/protocol failure (or the --dry-run tunnel command
+could not be formed); server-reported AI errors are printed to stderr and
+also exit 1 — a push skip/failure is always a logged skip for the caller,
+never a crash.
 """
 
 from __future__ import annotations
@@ -359,6 +367,11 @@ def push_decision(
     resolvable id (head symbol+date or ``PROPOSAL-ID:``) allows the push
     with nothing keyed (documented fail-open — §5.2 must not deadlock
     pushes; only then is no state written on success either).
+
+    The in-flight attempt marker (``push_attempt_<id>``, written by
+    :func:`main` before the transport runs) is folded into the hourly-cap
+    timestamp when it is newer: a push that already started — in flight,
+    killed, or failed — keeps the 1 h re-push cap armed (Stage-D HIGH-2).
     """
     proposal_id, symbol = parse_proposal_identity(payload_md)
     if proposal_id is None:
@@ -366,6 +379,15 @@ def push_decision(
     last_iso, pushed, pushes_today = push_discipline_state(
         conn, proposal_id, symbol, now
     )
+    attempt_raw = kv_get(conn, f"push_attempt_{proposal_id}")
+    if attempt_raw:
+        try:
+            state = json.loads(attempt_raw)
+            attempt_iso = str(state["ts"]) if isinstance(state, dict) else ""
+        except json.JSONDecodeError:
+            attempt_iso = ""
+        if attempt_iso and (last_iso is None or attempt_iso > last_iso):
+            last_iso = attempt_iso
     allow, reason = decide_push(
         last_iso, pushed, proposal_id, now, pushes_today, cap_per_day
     )
@@ -464,10 +486,22 @@ def main(argv: list[str] | None = None) -> int:
         if not allow:
             print(f"push skipped: {reason} (proposal {proposal_id})", file=sys.stderr)
             conn.close()
-            return 0
+            return 2  # fire-discipline skip: distinct from "sent" (0) for the caller
 
     def factory(ssh_host: str, local_port: int, remote_port: int):
         return default_tunnel_factory(ssh_host, local_port, remote_port)
+
+    # In-flight attempt marker (Stage-D HIGH-2): persisted BEFORE the
+    # transport runs, so a supervisor kill / crash mid-hop leaves the
+    # 1 h + per-day caps armed on the next run. On success it is
+    # overwritten with the final ts below; on failure it stays.
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    if conn is not None and proposal_id is not None:
+        kv_set(
+            conn,
+            f"push_attempt_{proposal_id}",
+            json.dumps({"ts": now_iso}, default=str),
+        )
 
     code, text = run_push(
         message,
@@ -480,7 +514,12 @@ def main(argv: list[str] | None = None) -> int:
         stream = sys.stdout if code == 0 else sys.stderr
         print(text, file=stream)
     if code == 0 and conn is not None and proposal_id is not None:
-        persist_push_state(conn, proposal_id, symbol or "", datetime.now().isoformat())
+        persist_push_state(conn, proposal_id, symbol or "", now_iso)
+        kv_set(
+            conn,
+            f"push_attempt_{proposal_id}",
+            json.dumps({"ts": now_iso, "status": "sent"}, default=str),
+        )
     if conn is not None:
         conn.close()
     return code

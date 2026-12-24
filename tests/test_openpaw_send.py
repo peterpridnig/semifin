@@ -19,9 +19,12 @@ import pytest
 from src.db import kv_get, kv_get_int, kv_set, kv_set_int
 from src.db import open as open_db
 
-_NOW = datetime(2026, 12, 23, 12, 0, 0)
+# Relative-seed convention (Stage-D review HIGH-1): test timestamps derive
+# from the real clock at runtime — no pinned wall-clock date (an in-flight
+# "push_attempt_<id>" marker blocks re-pushes for 1 h, so a frozen NOW
+# would collide with whatever the real clock is when the suite runs).
+_NOW = datetime.now().replace(microsecond=0)
 
-_NOW = datetime(2026, 12, 23, 12, 0, 0)
 
 # Fixed §5.2 strings, verbatim (full-proposal.md §5.2).
 PUSH_PROMPT = "Here is the proposal, send it to the user's private and company email."
@@ -72,7 +75,7 @@ def test_decide_push_hour_cap_resets_after_1h():
 
 
 def test_decide_push_day_cap_blocks_third_push():
-    last = datetime(2026, 12, 23, 8, 0, 0)  # old (> 1 h)
+    last = _NOW - timedelta(hours=3)  # old (> 1 h), no date literal
     assert _dec(last.isoformat(), today=3) == (False, "day-cap")
     assert _dec(last.isoformat(), today=2) == (True, "hour-window-ok")
     # explicit non-default cap respected
@@ -257,8 +260,10 @@ def test_f2_same_payload_pushed_twice_skips(
     monkeypatch.setattr(openpaw_send, "run_push", fake_push)
     assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
     assert len(calls) == 1
-    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
-    assert len(calls) == 1  # second run: skip, no second transport
+    # second run: fire-discipline skip → exit 2 (Stage-D LOW-c), transport
+    # never runs a second time
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 2
+    assert len(calls) == 1
     err = capsys.readouterr().err
     assert "push skipped: already-pushed" in err
 
@@ -286,7 +291,7 @@ def test_f2_hour_cap_blocks_repush_within_hour(
 
     monkeypatch.setattr(openpaw_send, "run_push", fake_push)
     rc = openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)])
-    assert rc == 0
+    assert rc == 2  # fire-discipline skip: exit 2 (Stage-D LOW-c)
     assert calls == []  # hour-cap skip before any tunnel work
     err = capsys.readouterr().err
     assert "push skipped: hour-cap" in err
@@ -309,7 +314,7 @@ def test_f2_day_cap_blocks_after_three_pushes(
         return 0, "reply-ok"
 
     monkeypatch.setattr(openpaw_send, "run_push", fake_push)
-    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 2
     assert calls == []
     err = capsys.readouterr().err
     assert "push skipped: day-cap" in err
@@ -370,7 +375,9 @@ def test_f2_successful_push_persists_kv_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     # Happy path: the push runs, then the three kv keys land — the pushed
-    # row (with pushed_ids), the symbol's last-push ts and the day counter.
+    # row (with pushed_ids), the symbol's last-push ts, the day counter
+    # and the in-flight attempt marker, overwritten with status "sent"
+    # (Stage-D HIGH-2).
     db_path = tmp_path / "state.db"
     conn = open_db(db_path)
     kv_set_int(conn, f"push_day_IFX.DE_{datetime.now().date().isoformat()}", 1)
@@ -394,4 +401,91 @@ def test_f2_successful_push_persists_kv_state(
     assert last_push.get("ts")
     day = kv_get_int(check, f"push_day_IFX.DE_{datetime.now().date().isoformat()}")
     assert day == 2
+    attempt = json.loads(kv_get(check, "push_attempt_p-good") or "{}")
+    assert attempt.get("status") == "sent" and attempt.get("ts")
     check.close()
+
+
+# ------------------------------------------------- in-flight attempt marker
+# Stage-D review HIGH-2: the marker (kv push_attempt_<id>) is persisted
+# BEFORE the transport runs, so a supervisor kill / crash mid-hop leaves
+# the 1 h re-push cap armed; on success it flips to {"ts", "status": sent}.
+
+
+def test_attempt_marker_written_before_transport(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-flight"), encoding="utf-8")
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        # mid-hop inspection: the marker already exists while the send runs
+        check = open_db(db_path)
+        marker = kv_get(check, "push_attempt_p-flight")
+        check.close()
+        assert marker is not None
+        ts = json.loads(marker)["ts"]
+        datetime.fromisoformat(ts)
+        return 0, "reply"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    rc = openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)])
+    assert rc == 0
+    # after success the marker is overwritten with the final push state
+    check = open_db(db_path)
+    attempt = json.loads(kv_get(check, "push_attempt_p-flight") or "{}")
+    assert attempt.get("status") == "sent"
+    check.close()
+
+
+def test_failed_push_marker_blocks_immediate_repush(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-fail"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 1, "CONNECTION ERROR: bot down"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    # first push fails (rc 1) — but the attempt marker stays
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 1
+    assert len(calls) == 1
+    check = open_db(db_path)
+    marker = kv_get(check, "push_attempt_p-fail")
+    check.close()
+    assert marker is not None
+    # immediate re-run: the in-flight marker holds the 1 h cap (no second
+    # transport attempt), exits 2 as a skip, and never reaches run_push
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 2
+    assert len(calls) == 1
+    err = capsys.readouterr().err
+    assert "push skipped: hour-cap" in err
+
+
+def test_attempt_marker_ignored_for_other_proposal_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    # a marker keyed to another id must not block a different proposal
+    db_path = tmp_path / "state.db"
+    conn = open_db(db_path)
+    kv_set(conn, "push_attempt_p1", json.dumps({"ts": datetime.now().isoformat()}))
+    conn.commit()
+    conn.close()
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p2"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    assert len(calls) == 1  # p2 pushed, unaffected by p1's marker
+    err = capsys.readouterr().err
+    assert "push skipped" not in err
