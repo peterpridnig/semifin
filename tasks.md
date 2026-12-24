@@ -28,8 +28,8 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S10c | Scout agent + CandidateBrief | gate✓ 444 review✓ | lane/scout2 · ☑ | 807410d (merged) |
 | S12 | Supervisor core | ☐ | lane/orch | — |
 | S12b | Runtime-watchlist dynamics | ☐ | lane/orch | — |
-| S13 | Proposal tracking CLI | gate✓ 515 review✓ | lane/tracking · ☑ | (this commit, lane/tracking) |
-| S12c | Pull HOWTO for assistant | gate✓ 515 (recipes fixture-verified) | lane/tracking (docs) · ☑ | (this commit, lane/tracking) |
+| S13 | Proposal tracking CLI | gate✓ 515 review pending | lane/tracking · ☑ | 986daca / merged 0a54891 |
+| S12c | Pull HOWTO for assistant | gate✓ 515 (recipes fixture-verified) | lane/tracking (docs) · ☑ | 986daca / merged 0a54891 |
 | S15 | Stock backtester (optional, M5) | ☐ | master (serial) | — |
 
 ## Log
@@ -111,3 +111,4 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   a seeded fixture db by `tests/test_pull_howto.py` (mode=ro refusal covered).
   Bonus: §5.3 HOWTO pointer added to the S11 push prompt footer
   (PUSH_PROMPT_FOOTER). 40 new tests, gate 515 passed, ruff/black clean.
+- 2026-12-24 12:55 — lane/tracking merged (0a54891): S13+ S12c, gate 515 master, ruff clean; stage-D review pending supervisor lane.
