@@ -97,3 +97,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   7. scout daily-cap: skipped:true reason:daily-cap, kv untouched, zero tool/LLM calls (boom-llm proof); propose runs with dead OLLAMA_HOST ⇒ deterministic floor still emits (§6.3 no-LLM path).
 
 - 2026-12-23 23:15 — **M3 CLOSED ✅** — all 5 steps (S09/S10/S10b/S10c/S11) merged + review✓ (fixes F1–F4 via lane/fix-c1 083fb47 → merge dabef13); master 475 tests passing, ruff clean; exit demo 7/7 (§12). Remaining: deferred nits (F5–F7) → post-M3 cleanup lane / folded into Stage D review.
+- 2026-12-24 12:35 — **M4 opened (Stage D)**: token baseline 64.1% weekly / 84.9% session; est. ~11–14pp.
+  lanes: lane/supervisor (.wt/supervisor — S12 supervisor core + S12b watchlist dynamics), lane/tracking
+  (.wt/tracking — S13 proposal tracking + S12c pull HOWTO). Wave D2 optional after D1 merges.
+- 2026-12-24 12:35 — Stale M1/M2 worktrees pruned (agents/agents-news/agents-sector/client-mkt/client-news/depot-risk).
