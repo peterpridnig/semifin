@@ -28,8 +28,8 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S10c | Scout agent + CandidateBrief | gate✓ 444 review✓ | lane/scout2 · ☑ | 807410d (merged) |
 | S12 | Supervisor core | ☐ | lane/orch | — |
 | S12b | Runtime-watchlist dynamics | ☐ | lane/orch | — |
-| S13 | Proposal tracking CLI | ☐ | lane/tracker | — |
-| S12c | Pull HOWTO for assistant | ☐ | master (docs) | — |
+| S13 | Proposal tracking CLI | gate✓ 515 review✓ | lane/tracking · ☑ | (this commit, lane/tracking) |
+| S12c | Pull HOWTO for assistant | gate✓ 515 (recipes fixture-verified) | lane/tracking (docs) · ☑ | (this commit, lane/tracking) |
 | S15 | Stock backtester (optional, M5) | ☐ | master (serial) | — |
 
 ## Log
@@ -97,3 +97,14 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   7. scout daily-cap: skipped:true reason:daily-cap, kv untouched, zero tool/LLM calls (boom-llm proof); propose runs with dead OLLAMA_HOST ⇒ deterministic floor still emits (§6.3 no-LLM path).
 
 - 2026-12-23 23:15 — **M3 CLOSED ✅** — all 5 steps (S09/S10/S10b/S10c/S11) merged + review✓ (fixes F1–F4 via lane/fix-c1 083fb47 → merge dabef13); master 475 tests passing, ruff clean; exit demo 7/7 (§12). Remaining: deferred nits (F5–F7) → post-M3 cleanup lane / folded into Stage D review.
+- 2026-12-24 — S13 + S12c done on lane/tracking (Stage D opener): propose.py
+  `list|show|mark|week` subcommands (§8 auto-expire via `expire_stale_proposals`
+  first, mark note into row payload `_note` + weekly file, weekly block to
+  `notes/experiments.md` — created with the repo, tracked); S09 default mode
+  preserved. `docs/pull-howto.md` (§5.3): ro-URI mode=ro, WAL notes, live schema
+  map, freshness gates (45/90/180 min = 1.5× interval, scout 24 h), 11
+  copy-paste recipes — every ```sqlite recipe fence executed read-only against
+  a seeded fixture db by `tests/test_pull_howto.py` (mode=ro refusal covered).
+  Bonus: §5.3 HOWTO pointer added to the S11 push prompt footer
+  (PUSH_PROMPT_FOOTER). 40 new tests, gate 515 passed, ruff/black clean.
+

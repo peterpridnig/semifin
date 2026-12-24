@@ -70,10 +70,13 @@ ENVELOPE_PROMPT = (
     "private and company email addresses."
 )
 
+# §5.3 pull HOWTO pointer — appended to the push prompt (S12c).
+PUSH_PROMPT_FOOTER = "data available for pull: see ~/ai/semifin/docs/pull-howto.md"
+
 
 def build_message(payload_md: str) -> dict[str, str]:
     """Build the §5.2 JSON message: fixed prompt + data envelope + payload."""
-    text = f"{PUSH_PROMPT}\n\n{ENVELOPE_PROMPT}\n\n{payload_md}"
+    text = f"{PUSH_PROMPT}\n{PUSH_PROMPT_FOOTER}\n\n{ENVELOPE_PROMPT}\n\n{payload_md}"
     return {"text": text}
 
 

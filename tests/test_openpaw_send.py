@@ -97,6 +97,10 @@ def test_build_message_contains_prompt_and_payload(tmp_path):
     # fixed prompt + envelope line, verbatim
     assert PUSH_PROMPT in text
     assert ENVELOPE_PROMPT in text
+    # §5.3 pull HOWTO pointer rides along in the prompt footer (S12c)
+    assert text.startswith(PUSH_PROMPT)
+    assert openpaw_send.PUSH_PROMPT_FOOTER in text
+    assert "docs/pull-howto.md" in text
     # payload attached verbatim
     assert payload in text
     # single newline-delimited JSON frame round-trips
