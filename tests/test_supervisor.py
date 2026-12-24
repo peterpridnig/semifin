@@ -1,0 +1,736 @@
+"""S12+S12b runtime-supervisor tests: timers, budget, pause, watchlist, push.
+
+Fake-clock asyncio tests only — no network, no LLM, no subprocess tunnels
+(push spawns are monkeypatched; the §5.2 gate is off by default). The
+deterministic proposal path reuses the S09 fixtures from
+``tests/test_decision`` (payload shapes + propose-module loader) against a
+tmp ``REPO_ROOT``; the S12b tests rewrite a tmp ``watchlist.yaml`` between
+ticks and assert on timer state, heartbeats, kv mirrors and the briefs
+rows that must survive a symbol retirement.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import importlib.util
+import os
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from src.db import (
+    brief_write,
+    dead_letter_list,
+    heartbeats_recent,
+    kv_get,
+    kv_get_int,
+    kv_set,
+    kv_set_int,
+)
+from src.db import open as open_db
+from src.supervisor import (
+    ALLOWED_MISSES,
+    KEY_PAUSED,
+    KEY_PUSH_ENABLED,
+    KEY_WATCHLIST_HASH,
+    MARKET_INTERVAL,
+    RUN_KINDS,
+    Supervisor,
+    SupervisorWire,
+    TimerTable,
+    consume_budget,
+    market_timer_name,
+)
+from tests.test_decision import _load_propose, _seed_briefs
+
+ROOT = Path(__file__).resolve().parents[1]
+
+T0 = datetime(2026, 1, 5, 14, 0, tzinfo=UTC)
+FRESH = (datetime.now(UTC) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# --------------------------------------------------------------------------- #
+# helpers                                                                      #
+# --------------------------------------------------------------------------- #
+
+
+def _yaml(symbols: list[str], *, push: bool = False) -> str:
+    rows = "\n".join(f"  - {s}" for s in symbols)
+    extra = "enabled:\n  PUSH: true\n" if push else ""
+    return (
+        "watchlist:\n"
+        f"{rows}\n"
+        "sector:\n"
+        "  name: semiconductors\n"
+        "  index_proxies: ['^SOX']\n"
+        "  keywords: [semiconductor]\n" + extra
+    )
+
+
+def _bump_mtime(path: Path) -> None:
+    stat = os.stat(path)
+    ns = stat.st_mtime_ns + 1_000_000
+    os.utime(path, ns=(ns, ns))
+
+
+class _Clock:
+    """Mutable fake clock: read via call, advance by seconds between ticks."""
+
+    def __init__(self, start: datetime = T0) -> None:
+        self.now = start
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += timedelta(seconds=seconds)
+
+
+class _FakeProc:
+    def __init__(self, returncode: int) -> None:
+        self.returncode = returncode
+        self.killed = False
+
+    async def wait(self) -> int:
+        return self.returncode
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def _wire(
+    state: dict[str, Any],
+    symbols0: list[str],
+    *,
+    scout_out: list[dict | None] | None = None,
+):
+    """Recording wire: market fleet appends its wave roster; runners log."""
+    fleet_state = {"symbols": symbols0}
+
+    def make_fleet(symbols: list[str]) -> SimpleNamespace:
+        fleet_state["symbols"] = symbols
+
+        async def run_wave(_prompt_builder: Any) -> dict[str, Any]:
+            state["waves"].append(list(symbols))
+            return {s: SimpleNamespace(symbol=s) for s in symbols}
+
+        return SimpleNamespace(run_wave=run_wave)
+
+    async def news_runner(cfg: Any) -> dict[str, Any]:
+        state["news"].append([str(s) for s in cfg.watchlist])
+        return {"briefs": 0}
+
+    async def sector_runner(cfg: Any) -> dict[str, Any]:
+        state["sector"].append([str(s) for s in cfg.watchlist])
+        return {"flags": []}
+
+    counter = {"n": 0}
+
+    async def scout_runner(_cfg: Any) -> dict[str, Any]:
+        counter["n"] += 1
+        state["scout"].append(counter["n"])
+        if scout_out and counter["n"] - 1 < len(scout_out):
+            return scout_out[counter["n"] - 1]
+        return {"candidates": 0}
+
+    return SupervisorWire(
+        market_tools_factory=lambda _s: {},
+        market=make_fleet,
+        news_runner=news_runner,
+        sector_runner=sector_runner,
+        scout_runner=scout_runner,
+    )
+
+
+def _make_supervisor(
+    conn: sqlite3.Connection,
+    cfg_path: Path,
+    *,
+    wire: SupervisorWire | None = None,
+    clock: Any = None,
+    **kwargs: Any,
+) -> Supervisor:
+    if wire is None:
+        wire = SupervisorWire(market_tools_factory=lambda _s: {})
+    return Supervisor(
+        conn,
+        cfg_path=cfg_path,
+        wire=wire,
+        clock=clock,
+        **kwargs,
+    )
+
+
+@pytest.fixture()
+def conn() -> sqlite3.Connection:
+    c = open_db(":memory:", check_same_thread=False)
+    yield c
+    c.close()
+
+
+def _beats(conn: sqlite3.Connection, agent: str) -> list[dict]:
+    return [r for r in heartbeats_recent(conn, agent=agent)]
+
+
+# --------------------------------------------------------------------------- #
+# TimerTable math (§5)                                                         #
+# --------------------------------------------------------------------------- #
+
+
+def test_timer_table_due_and_mark() -> None:
+    table = TimerTable(intervals={"news": 3600.0, "market-IFX.DE": 1800.0})
+    now = T0
+    assert table.due("news", now) and table.due("market-IFX.DE", now)
+    table.mark("news", now)
+    assert not table.due("news", now + timedelta(seconds=3599))
+    assert table.due("news", now + timedelta(seconds=3600))
+    assert table.last_run["news"] == now and table.miss_count["news"] == 0
+
+
+def test_timer_table_miss_freezes_after_two() -> None:
+    table = TimerTable(intervals={"news": 3600.0})
+    assert table.miss("news") == 1
+    assert not table.frozen("news")
+    assert table.miss("news") == ALLOWED_MISSES
+    assert table.frozen("news")
+    assert table.due_agents(T0) == []  # frozen ⇒ never scheduled, never crashed
+    table.mark("news", T0)  # a completed run un-freezes
+    assert not table.frozen("news")
+
+
+def test_timer_table_due_agents_ordering() -> None:
+    table = TimerTable(intervals={"sector": 1.0, "news": 1.0, "scout": 999.0})
+    table.mark("news", T0 - timedelta(seconds=2))  # only sector is elapsed
+    table.miss("news")
+    table.miss("news")  # 2 consecutive misses ⇒ frozen, never scheduled
+    table.miss("scout")  # 1 miss: still scheduled
+    assert table.due_agents(T0) == ["sector", "scout"]  # insertion order, not frozen
+
+
+def test_timer_table_rejects_nonpositive_interval() -> None:
+    with pytest.raises(ValueError, match="positive"):
+        TimerTable(intervals={"news": 0.0})
+
+
+# --------------------------------------------------------------------------- #
+# budget pre-gate (§6.3)                                                       #
+# --------------------------------------------------------------------------- #
+
+
+def test_consume_budget_uses_hourly_key() -> None:
+    c = open_db(":memory:")
+    assert consume_budget(c, T0, 40) is True
+    assert kv_get_int(c, "budget_llm_calls_2026010514", 0) == 1
+    assert consume_budget(c, T0 + timedelta(hours=1), 40) is True
+    # fresh hour key auto-resets; the old key keeps its value
+    assert kv_get_int(c, "budget_llm_calls_2026010515", 0) == 1
+    assert kv_get_int(c, "budget_llm_calls_2026010514", 0) == 1
+    c.close()
+
+
+def test_consume_budget_ceiling_blocks() -> None:
+    c = open_db(":memory:")
+    assert consume_budget(c, T0, 2) is True
+    assert consume_budget(c, T0, 2) is True
+    assert consume_budget(c, T0, 2) is False  # ceiling hit consumes nothing
+    assert kv_get_int(c, "budget_llm_calls_2026010514", 0) == 2
+    c.close()
+
+
+@pytest.fixture()
+def tmp_cfg(tmp_path: Path) -> Path:
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    return cfg_path
+
+
+def test_tick_budget_hit_downgrades(conn: sqlite3.Connection, tmp_cfg: Path) -> None:
+    now = T0
+    clock = _Clock(now)
+    state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
+    sup = _make_supervisor(conn, tmp_cfg, wire=_wire(state, ["IFX.DE"]), clock=clock)
+    hour = f"budget_llm_calls_{now:%Y%m%d%H}"
+    kv_set_int(conn, hour, 40)
+    cap = kv_get_int(conn, "max_llm_calls_per_hour", 40)
+
+    out = asyncio.run(sup.tick_once())
+
+    assert out["paused"] is False
+    assert state["waves"] == [["IFX.DE"]]  # MARK still waves (§5)
+    assert state["news"] == [] and state["sector"] == [] and state["scout"] == []
+    assert sup.timers.last_run["news"] is None and sup.timers.last_run["sector"] is None
+    assert sup.timers.due("news", now + timedelta(seconds=1))
+    assert kv_get_int(conn, hour, 0) == 40  # refused consume consumed nothing
+    beats = {r["agent"] for r in heartbeats_recent(conn)}
+    assert "SUPERVISOR" in beats and "MARK-IFX.DE" in beats and "PROPOSAL" in beats
+    skip = [r for r in _beats(conn, "SUPERVISOR") if r["status"] == "skipped"]
+    assert "budget ceiling" in (skip[-1]["detail"] or "")
+    del cap
+
+
+# --------------------------------------------------------------------------- #
+# the loop: fan-out, barrier, scout off-cycle, pause                           #
+# --------------------------------------------------------------------------- #
+
+
+def test_tick_fans_out_marks_and_beats_all_kinds(
+    conn: sqlite3.Connection, tmp_cfg: Path
+) -> None:
+    clock = _Clock(T0)
+    state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
+    sup = _make_supervisor(conn, tmp_cfg, wire=_wire(state, ["IFX.DE"]), clock=clock)
+
+    out = asyncio.run(sup.tick_once())
+
+    assert state["waves"] == [["IFX.DE"]]
+    assert state["news"] == [["IFX.DE"]] and state["sector"] == [["IFX.DE"]]
+    assert out["briefs"] == ["IFX.DE"]
+    for name in ("market-IFX.DE", "news", "sector", "scout", "proposal"):
+        assert sup.timers.last_run[name] == clock.now
+        assert sup.timers.miss_count[name] == 0
+    beats = {r["agent"]: r["status"] for r in heartbeats_recent(conn)}
+    assert beats["MARK-IFX.DE"] == "ok"
+    assert beats["NEWS"] == "ok" and beats["SECTOR"] == "ok"
+    assert beats["SCOUT"] == "ok" and beats["PROPOSAL"] == "ok"
+    assert kv_get_int(conn, f"budget_llm_calls_{T0:%Y%m%d%H}", 0) == 1
+
+
+def test_tick_scout_is_offcycle_daily(conn: sqlite3.Connection, tmp_cfg: Path) -> None:
+    clock = _Clock(T0)
+    state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
+    sup = _make_supervisor(
+        conn,
+        tmp_cfg,
+        wire=_wire(state, ["IFX.DE"], scout_out=[{"candidates": 2}]),
+        clock=clock,
+    )
+
+    asyncio.run(sup.tick_once())
+    clock.advance(3600 + 1)  # news/proposal intervals elapsed; scout's did not
+    asyncio.run(sup.tick_once())
+    assert state["scout"] == [1]  # daily timer: not due again after one hour
+    clock.advance(86400)  # > scout interval: due; the run itself is a capped no-op
+    asyncio.run(sup.tick_once())
+    assert state["scout"] == [1, 2]
+    latest = _beats(conn, "SCOUT")[0]
+    assert latest["status"] == "error" or latest["status"] == "ok"
+
+
+def test_tick_paused_does_no_db_writes(conn: sqlite3.Connection, tmp_cfg: Path) -> None:
+    clock = _Clock(T0)
+    state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
+    sup = _make_supervisor(conn, tmp_cfg, wire=_wire(state, ["IFX.DE"]), clock=clock)
+    sup.set_paused(True)
+    assert kv_get(conn, KEY_PAUSED) == "1"
+    for table in ("heartbeats", "dead_letter", "briefs", "proposals"):
+        before = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+
+    out = asyncio.run(sup.tick_once())
+
+    assert out == {"paused": True}
+    assert state["waves"] == [] and state["news"] == [] and state["scout"] == []
+    for table in ("heartbeats", "dead_letter", "briefs", "proposals"):
+        after = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        assert after == before, table
+    sup.set_paused(False)
+    asyncio.run(sup.tick_once())
+    assert state["waves"] == [["IFX.DE"]]  # resumed: normal tick
+
+
+def test_tick_frozen_agent_is_not_scheduled(
+    conn: sqlite3.Connection, tmp_cfg: Path
+) -> None:
+    clock = _Clock(T0)
+    state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
+    sup = _make_supervisor(conn, tmp_cfg, wire=_wire(state, ["IFX.DE"]), clock=clock)
+    sup.timers.miss("news")
+    sup.timers.miss("news")
+
+    asyncio.run(sup.tick_once())
+
+    assert state["news"] == []  # frozen after 2 misses: logged, never crashed
+    assert state["sector"] == [["IFX.DE"]]
+
+
+# --------------------------------------------------------------------------- #
+# run-once: single manual cycles                                               #
+# --------------------------------------------------------------------------- #
+
+
+def test_run_once_market_marks_and_beats(
+    conn: sqlite3.Connection, tmp_cfg: Path
+) -> None:
+    clock = _Clock(T0)
+    state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
+    sup = _make_supervisor(conn, tmp_cfg, wire=_wire(state, ["IFX.DE"]), clock=clock)
+
+    out = asyncio.run(sup.run_once("market"))
+
+    assert out == {"briefs": ["IFX.DE"]}
+    assert state["waves"] == [["IFX.DE"]]
+    assert _beats(conn, "MARK-IFX.DE")[0]["status"] == "ok"
+    assert sup.timers.last_run[market_timer_name("IFX.DE")] == T0
+
+
+def test_run_once_news_budget_gated(conn: sqlite3.Connection, tmp_cfg: Path) -> None:
+    clock = _Clock(T0)
+    state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
+    sup = _make_supervisor(conn, tmp_cfg, wire=_wire(state, ["IFX.DE"]), clock=clock)
+    kv_set_int(conn, f"budget_llm_calls_{T0:%Y%m%d%H}", 40)
+
+    out = asyncio.run(sup.run_once("news"))
+
+    assert out == {"skipped": "budget-hit"}
+    assert state["news"] == []
+    assert _beats(conn, "NEWS")[0]["status"] == "skipped"
+
+
+# --------------------------------------------------------------------------- #
+# S12b runtime-watchlist dynamics (§5.1)                                       #
+# --------------------------------------------------------------------------- #
+
+
+def test_watchlist_add_spawns_timer_and_warms_up(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    clock = _Clock(T0)
+    sup = _make_supervisor(conn, cfg_path, clock=clock)
+    sup.wire.ingest = lambda symbol: 3  # type: ignore[method-assign]
+    sup.timers.miss(market_timer_name("IFX.DE"))  # existing state must survive
+
+    cfg_path.write_text(_yaml(["IFX.DE", "MXL"]), encoding="utf-8")
+    _bump_mtime(cfg_path)
+
+    assert sup.refresh_watchlist() is True
+    assert sup.roster == ["IFX.DE", "MXL"]
+    name = market_timer_name("MXL")
+    assert sup.timers.intervals[name] == MARKET_INTERVAL
+    assert sup.timers.last_run[name] is None and sup.timers.miss_count[name] == 0
+    warm = _beats(conn, "MARK-MXL")
+    assert (
+        warm and warm[0]["status"] == "ok" and "warm-up: 3 1d bars" in warm[0]["detail"]
+    )
+    assert sup.timers.miss_count[market_timer_name("IFX.DE")] == 1  # kept
+    assert (
+        kv_get(conn, KEY_WATCHLIST_HASH)
+        == hashlib.sha256(cfg_path.read_bytes()).hexdigest()
+    )
+
+
+def test_watchlist_remove_retires_and_keeps_history(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE", "MXL"]), encoding="utf-8")
+    sup = _make_supervisor(conn, cfg_path, clock=_Clock(T0))
+    brief_write(conn, "market", FRESH, {"symbol": "MXL", "regime": "normal"})
+    before = conn.execute("SELECT COUNT(*) FROM briefs").fetchone()[0]
+
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    _bump_mtime(cfg_path)
+
+    assert sup.refresh_watchlist() is True
+    assert sup.roster == ["IFX.DE"]
+    assert market_timer_name("MXL") not in sup.timers.intervals
+    row = _beats(conn, "MARK-MXL")[0]
+    assert row["status"] == "retired" and "history kept" in row["detail"]
+    after = conn.execute("SELECT COUNT(*) FROM briefs").fetchone()[0]
+    assert after == before  # S12b: DB history survives a retirement
+
+
+def test_watchlist_invalid_keeps_last_good_and_warns_once(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    sup = _make_supervisor(conn, cfg_path, clock=_Clock(T0))
+
+    bad = "watchlist: []\nsector:\n  name: x\n  keywords: [k]\n"
+    cfg_path.write_text(bad, encoding="utf-8")
+    _bump_mtime(cfg_path)
+    assert sup.refresh_watchlist() is False  # rejected, roster kept
+    assert sup.roster == ["IFX.DE"]
+    assert market_timer_name("IFX.DE") in sup.timers.intervals
+    assert (
+        kv_get(conn, KEY_WATCHLIST_HASH)
+        == hashlib.sha256(_yaml(["IFX.DE"]).encode()).hexdigest()
+    )
+    warns = [r["reason"] for r in dead_letter_list(conn, agent="supervisor")]
+    assert warns.count("watchlist-invalid") == 1
+
+    # same bad content, new mtime: no duplicate warning
+    _bump_mtime(cfg_path)
+    assert sup.refresh_watchlist() is False
+    warns = [r["reason"] for r in dead_letter_list(conn, agent="supervisor")]
+    assert warns.count("watchlist-invalid") == 1
+
+
+def test_watchlist_recovers_after_invalid_change(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    sup = _make_supervisor(conn, cfg_path, clock=_Clock(T0))
+    cfg_path.write_text("watchlist: []\n", encoding="utf-8")
+    _bump_mtime(cfg_path)
+    sup.refresh_watchlist()
+
+    cfg_path.write_text(_yaml(["MXL"]), encoding="utf-8")
+    _bump_mtime(cfg_path)
+
+    assert sup.refresh_watchlist() is True
+    assert sup.roster == ["MXL"]
+    assert sup.wire.ingest is None  # no crash without an ingest seam
+    assert (
+        kv_get(conn, KEY_WATCHLIST_HASH)
+        == hashlib.sha256(cfg_path.read_bytes()).hexdigest()
+    )
+    retired = _beats(conn, "MARK-IFX.DE")
+    assert retired and retired[0]["status"] == "retired"
+
+
+def test_watchlist_unchanged_content_never_applies(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    sup = _make_supervisor(conn, cfg_path, clock=_Clock(T0))
+    _bump_mtime(cfg_path)  # mtime alone is not a content change
+
+    assert sup.refresh_watchlist() is False
+    assert conn.execute("SELECT COUNT(*) FROM heartbeats").fetchone()[0] == 0
+
+
+def test_tick_applies_roster_change_at_wave_boundary(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    clock = _Clock(T0)
+    state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
+    sup = _make_supervisor(conn, cfg_path, wire=_wire(state, ["IFX.DE"]), clock=clock)
+    sup.wire.ingest = lambda symbol: 1  # type: ignore[method-assign]
+
+    asyncio.run(sup.tick_once())
+    assert state["waves"] == [["IFX.DE"]]
+    cfg_path.write_text(_yaml(["IFX.DE", "MXL"]), encoding="utf-8")
+    _bump_mtime(cfg_path)
+    clock.advance(60)  # next tick == new wave boundary (no mid-flight cancel)
+    out = asyncio.run(sup.tick_once())
+
+    assert sup.roster == ["IFX.DE", "MXL"]
+    assert "MXL" in out["briefs"]  # the fresh MARK instance joined the wave
+    assert market_timer_name("MXL") in sup.timers.intervals
+    assert sup.timers.last_run[market_timer_name("MXL")] == clock.now
+    beats = {b["detail"]: b["status"] for b in _beats(conn, "MARK-MXL")}
+    assert beats["warm-up: 1 1d bars ingested"] == "ok"
+    assert beats["brief written"] == "ok"
+
+
+# --------------------------------------------------------------------------- #
+# proposal barrier (deterministic floor only, no LLM)                          #
+# --------------------------------------------------------------------------- #
+
+
+def _spawn_sentinel(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    return _spawn_recording(monkeypatch, [0])
+
+
+def _spawn_recording(
+    monkeypatch: pytest.MonkeyPatch, returncodes: list[int]
+) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    async def fake_exec(*argv: str, **_kw: Any) -> _FakeProc:
+        calls.append(list(argv))
+        return _FakeProc(returncodes[min(len(calls) - 1, len(returncodes) - 1)])
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    return calls
+
+
+def test_run_once_proposal_renders_buy_without_llm(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_propose(monkeypatch, tmp_path)
+    db_path = tmp_path / "state.db"
+    _seed_briefs(db_path, FRESH, symbol="IFX.DE")
+    sup_conn = open_db(db_path, check_same_thread=False)
+    try:
+        cfg_path = tmp_path / "watchlist.yaml"
+        cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+        clock = _Clock(T0)
+        sup = _make_supervisor(
+            sup_conn,
+            cfg_path,
+            clock=clock,
+            propose_module=module,
+            repo_root=tmp_path,
+        )
+        calls = _spawn_sentinel(monkeypatch)
+
+        out = asyncio.run(sup.run_once("proposal"))
+
+        assert len(out["written"]) == 1
+        symbol, action, path_str = out["written"][0]
+        assert (symbol, action) == ("IFX.DE", "BUY")
+        file_path = Path(path_str)
+        assert file_path.exists() and "IFX.DE" in file_path.name
+        assert "## Depot & risk" in file_path.read_text(encoding="utf-8")
+        assert calls == []  # deterministic floor: never tunnels out, no LLM
+        assert sup.timers.last_run["proposal"] == T0
+        beats = _beats(sup_conn, "PROPOSAL")
+        assert (
+            beats and beats[0]["status"] == "ok" and "1 action(s)" in beats[0]["detail"]
+        )
+        with sqlite3.connect(db_path) as check:
+            rows = check.execute("SELECT symbol, action FROM proposals").fetchall()
+        assert rows == [("IFX.DE", "BUY")]
+    finally:
+        sup_conn.close()
+
+
+def test_run_once_proposal_without_briefs_writes_nothing(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_propose(monkeypatch, tmp_path)
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    sup = _make_supervisor(
+        conn, cfg_path, clock=_Clock(T0), propose_module=module, repo_root=tmp_path
+    )
+    calls = _spawn_sentinel(monkeypatch)
+
+    out = asyncio.run(sup.run_once("proposal"))
+
+    assert out["written"] == []
+    assert calls == []
+    assert not (tmp_path / "results" / "proposals").exists()
+
+
+# --------------------------------------------------------------------------- #
+# §5.2 push: opt-in one-shot subprocess                                        #
+# --------------------------------------------------------------------------- #
+
+
+def _mkfile(tmp_path: Path, name: str) -> Path:
+    path = tmp_path / name
+    path.write_text("proposal md", encoding="utf-8")
+    return path
+
+
+def test_push_disabled_spawns_nothing(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    sup = _make_supervisor(conn, cfg_path, clock=_Clock(T0))
+    calls = _spawn_sentinel(monkeypatch)
+
+    assert sup.push_enabled() is False
+    written = [("IFX.DE", "BUY", _mkfile(tmp_path, "d-IFX.DE.md"))]
+    assert asyncio.run(sup.push_non_hold(written)) == 0
+    assert calls == []
+    assert _beats(conn, "PUSH") == []
+
+
+def test_push_spawns_one_shot_per_file(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sup = _make_supervisor(
+        conn,
+        tmp_cfg_path(tmp_path),
+        clock=_Clock(T0),
+        push_program=["python", "fake_send.py"],
+    )
+    calls = _spawn_recording(monkeypatch, [0, 1])
+    kv_set(conn, KEY_PUSH_ENABLED, "1")
+    written = [
+        ("IFX.DE", "BUY", _mkfile(tmp_path, "d1-IFX.DE.md")),
+        ("MXL", "BUY", _mkfile(tmp_path, "d1-MXL.md")),
+    ]
+
+    spawned = asyncio.run(sup.push_non_hold(written))
+
+    assert spawned == 2
+    assert all(argv[:2] == ["python", "fake_send.py"] for argv in calls)
+    assert calls[0][-1] == str(written[0][2]) and "--file" in calls[0]
+    statuses = sorted(r["status"] for r in _beats(conn, "PUSH"))
+    assert statuses == ["ok", "skipped"]
+
+
+def tmp_cfg_path(tmp_path: Path) -> Path:
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    return cfg_path
+
+
+# --------------------------------------------------------------------------- #
+# CLI: status / watchlist / pause / resume                                     #
+# --------------------------------------------------------------------------- #
+
+
+def _load_cli() -> Any:
+    spec = importlib.util.spec_from_file_location(
+        "semifin_sup_cli", ROOT / "scripts" / "supervisor.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_cli_status_and_watchlist_smoke(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli = _load_cli()
+    db_path = tmp_path / "state.db"
+    cfg_path = tmp_cfg_path(tmp_path)
+    conn = open_db(db_path)
+    kv_set(conn, "watchlist_drift_probe", "x")
+    conn.close()
+
+    assert cli.main(["status", "--db", str(db_path), "--cfg", str(cfg_path)]) == 0
+    out = capsys.readouterr().out
+    assert "paused: no" in out and "push_enabled: no" in out
+    assert "budget: used=0/40" in out
+    assert "watchlist_hash:" in out and "timers:" in out
+    assert "market-IFX.DE" in out and "heartbeats" in out
+
+    assert cli.main(["watchlist", "--db", str(db_path), "--cfg", str(cfg_path)]) == 0
+    out = capsys.readouterr().out
+    assert "sector: semiconductors" in out
+    assert "- IFX.DE" in out and "agents:" in out
+
+
+def test_cli_pause_resume_roundtrip(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cli = _load_cli()
+    db_path = tmp_path / "state.db"
+    cfg_path = tmp_cfg_path(tmp_path)
+
+    assert cli.main(["pause", "--db", str(db_path), "--cfg", str(cfg_path)]) == 0
+    assert "paused=1" in capsys.readouterr().out
+    conn = open_db(db_path)
+    assert kv_get(conn, KEY_PAUSED) == "1"
+    conn.close()
+    assert cli.main(["resume", "--db", str(db_path), "--cfg", str(cfg_path)]) == 0
+    conn = open_db(db_path)
+    assert kv_get(conn, KEY_PAUSED) == "0"
+    conn.close()
+    assert "paused=0" in capsys.readouterr().out
+
+
+def test_run_once_rejects_unknown_kind(conn: sqlite3.Connection, tmp_cfg: Path) -> None:
+    sup = _make_supervisor(conn, tmp_cfg, clock=_Clock(T0))
+    with pytest.raises(ValueError, match="unknown kind"):
+        asyncio.run(sup.run_once("board"))
+    assert sorted(RUN_KINDS) == ["market", "news", "proposal", "scout", "sector"]

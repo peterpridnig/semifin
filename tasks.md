@@ -26,8 +26,8 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S11 | OpenPaw push hop | gate✓ review✓ (F2 fixed) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
 | S10b | `screen_candidates()` tool | gate✓ review✓ | lane/scout · ☑ | 571537a / merged c8b1cf8 |
 | S10c | Scout agent + CandidateBrief | gate✓ 444 review✓ | lane/scout2 · ☑ | 807410d (merged) |
-| S12 | Supervisor core | ☐ | lane/orch | — |
-| S12b | Runtime-watchlist dynamics | ☐ | lane/orch | — |
+| S12 | Supervisor core | gate✓ 501 (+26) | lane/supervisor · ◐ | — |
+| S12b | Runtime-watchlist dynamics | gate✓ 501 | lane/supervisor · ◐ | — |
 | S13 | Proposal tracking CLI | ☐ | lane/tracker | — |
 | S12c | Pull HOWTO for assistant | ☐ | master (docs) | — |
 | S15 | Stock backtester (optional, M5) | ☐ | master (serial) | — |
@@ -97,3 +97,4 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   7. scout daily-cap: skipped:true reason:daily-cap, kv untouched, zero tool/LLM calls (boom-llm proof); propose runs with dead OLLAMA_HOST ⇒ deterministic floor still emits (§6.3 no-LLM path).
 
 - 2026-12-23 23:15 — **M3 CLOSED ✅** — all 5 steps (S09/S10/S10b/S10c/S11) merged + review✓ (fixes F1–F4 via lane/fix-c1 083fb47 → merge dabef13); master 475 tests passing, ruff clean; exit demo 7/7 (§12). Remaining: deferred nits (F5–F7) → post-M3 cleanup lane / folded into Stage D review.
+- 2026-12-24 — S12+S12b code-complete on lane/supervisor (§5/§5.1/§5.2): src/supervisor.py (TimerTable, hourly budget pre-gate budget_llm_calls_<YYYYMMDDHH>, pause via kv paused, deterministic proposal barrier reusing propose.py internals, opt-in one-shot push subprocess) + scripts/supervisor.py CLI (run/run-once/status/watchlist/pause/resume, subcommand-level --cfg/--db). S12b: mtime+sha256 watch check each tick; invalid ⇒ last-good roster + one supervisor dead-letter warning per bad content; add ⇒ warm-up ingest + fresh timer; remove ⇒ retired heartbeat, timers dropped, briefs kept; kv watchlist_hash mirrored. 26 new tests, gate 501 passed, ruff clean, black applied. Awaiting review before merge (not merged to master).
