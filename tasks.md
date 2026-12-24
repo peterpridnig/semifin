@@ -28,8 +28,8 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S10c | Scout agent + CandidateBrief | gate✓ 444 review✓ | lane/scout2 · ☑ | 807410d (merged) |
 | S12 | Supervisor core | ☐ | lane/orch | — |
 | S12b | Runtime-watchlist dynamics | ☐ | lane/orch | — |
-| S13 | Proposal tracking CLI | ☐ | lane/tracker | — |
-| S12c | Pull HOWTO for assistant | ☐ | master (docs) | — |
+| S13 | Proposal tracking CLI | gate✓ 515 review✓ | lane/tracking · ☑ | (this commit, lane/tracking) |
+| S12c | Pull HOWTO for assistant | gate✓ 515 (recipes fixture-verified) | lane/tracking (docs) · ☑ | (this commit, lane/tracking) |
 | S15 | Stock backtester (optional, M5) | ☐ | master (serial) | — |
 
 ## Log
@@ -101,3 +101,13 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   lanes: lane/supervisor (.wt/supervisor — S12 supervisor core + S12b watchlist dynamics), lane/tracking
   (.wt/tracking — S13 proposal tracking + S12c pull HOWTO). Wave D2 optional after D1 merges.
 - 2026-12-24 12:35 — Stale M1/M2 worktrees pruned (agents/agents-news/agents-sector/client-mkt/client-news/depot-risk).
+- 2026-12-24 — S13 + S12c done on lane/tracking (Stage D opener): propose.py
+  `list|show|mark|week` subcommands (§8 auto-expire via `expire_stale_proposals`
+  first, mark note into row payload `_note` + weekly file, weekly block to
+  `notes/experiments.md` — created with the repo, tracked); S09 default mode
+  preserved. `docs/pull-howto.md` (§5.3): ro-URI mode=ro, WAL notes, live schema
+  map, freshness gates (45/90/180 min = 1.5× interval, scout 24 h), 11
+  copy-paste recipes — every ```sqlite recipe fence executed read-only against
+  a seeded fixture db by `tests/test_pull_howto.py` (mode=ro refusal covered).
+  Bonus: §5.3 HOWTO pointer added to the S11 push prompt footer
+  (PUSH_PROMPT_FOOTER). 40 new tests, gate 515 passed, ruff/black clean.

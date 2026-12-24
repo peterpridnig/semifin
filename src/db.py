@@ -26,10 +26,12 @@ Timestamps are stored as ISO-8601 UTC text ("YYYY-MM-DDTHH:MM:SSZ", no
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Final
@@ -445,6 +447,17 @@ def brief_list_rows(conn: sqlite3.Connection, kind: str, limit: int = 50) -> lis
 # Lifecycle: open → acted | dismissed | superseded | expired (§8).
 _DEFAULT_STATUS = "open"
 
+#: Every lifecycle status the schema CHECK and §8 allow; the S13 tracking CLI
+#: validates filter values against this tuple (expired comes from the
+#: §8 auto-expire write, docs/pull-howto.md mirrors it).
+PROPOSAL_STATUSES: Final = (
+    "open",
+    "acted",
+    "dismissed",
+    "superseded",
+    "expired",
+)
+
 
 def proposal_write(
     conn: sqlite3.Connection,
@@ -505,6 +518,10 @@ def proposal_list(
     newest_first: bool = True,
 ) -> list[dict]:
     """Read-only query for R3 counting (status='open') and S13 listing."""
+    if status is not None and status not in PROPOSAL_STATUSES:
+        raise ValueError(
+            f"invalid proposal status: {status!r} (one of {PROPOSAL_STATUSES})"
+        )
     sql = "SELECT * FROM proposals"
     conds, params = [], []
     if symbol is not None:
@@ -518,6 +535,101 @@ def proposal_list(
     sql += " ORDER BY id " + ("DESC" if newest_first else "ASC") + " LIMIT ?"
     params.append(limit)
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def proposal_get(conn: sqlite3.Connection, proposal_id: int) -> dict | None:
+    """One proposal row by id → dict, or None when missing (S13 show/mark)."""
+    row = conn.execute(
+        "SELECT * FROM proposals WHERE id = ?", (proposal_id,)
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def proposal_set_note(conn: sqlite3.Connection, proposal_id: int, note: str) -> None:
+    """Persist the S13 mark note in the row payload's ``_note`` key (§12).
+
+    The ``json`` payload column is the only mutable slot the schema offers
+    (no note column, no ALTER); the schema ``Proposal`` model is not
+    round-tripped here, so the key cannot collide with its fields. The
+    previous payload (gate results etc.) is preserved verbatim.
+    """
+    row = conn.execute(
+        "SELECT json FROM proposals WHERE id = ?", (proposal_id,)
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"no proposal row with id {proposal_id}")
+    payload = json.loads(row["json"]) if row["json"] else {}
+    payload["_note"] = note
+    conn.execute(
+        "UPDATE proposals SET json = ? WHERE id = ?",
+        (json.dumps(payload, default=str), proposal_id),
+    )
+
+
+#: §8 lifecycle expiry knob: unmarked proposals older than this auto-expire
+#: to ``expired`` (docs/full-proposal.md §8.2 R3 "not counted by R3"; config/
+#: risk.yaml R3 row ">72h ⇒ auto-expire"). Default 7 d ≥ the 72 h spec
+#: floor and matches the weekly-review cadence; override via env
+#: ``PROPOSAL_EXPIRE_MAX_AGE_DAYS`` (the §12 "X from config" affordance).
+DEFAULT_EXPIRE_MAX_AGE_DAYS: Final = 7
+
+_EXPIRE_AGE_ENV: Final = "PROPOSAL_EXPIRE_MAX_AGE_DAYS"
+
+
+def expire_max_age_days() -> int:
+    """§8 auto-expire age in days: env override or the 7 d default (S13)."""
+    raw = os.environ.get(_EXPIRE_AGE_ENV, "").strip()
+    if not raw:
+        return DEFAULT_EXPIRE_MAX_AGE_DAYS
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"{_EXPIRE_AGE_ENV} must be a non-negative integer, got {raw!r}"
+        ) from exc
+    if value < 0:
+        raise ValueError(
+            f"{_EXPIRE_AGE_ENV} must be a non-negative integer, got {raw!r}"
+        )
+    return value
+
+
+def expire_stale_proposals(
+    conn: sqlite3.Connection,
+    now: datetime,
+    max_age_days: int = DEFAULT_EXPIRE_MAX_AGE_DAYS,
+) -> list[dict]:
+    """§8 auto-expire: unmarked ``open`` proposals older than the age cap.
+
+    Pure helper for the R3 "expired, not counted by R3" lifecycle write:
+    every row with ``status='open'`` whose ``ts`` is more than
+    ``max_age_days`` days before ``now`` flips to ``expired`` — manual marks
+    (acted/dismissed) and auto-superseded rows are never touched, and the
+    horizon clause of §8 is left to the render-time wording (rows carry
+    only a free-text ``horizon`` label). Deterministic: ``now`` is injected,
+    returns the expired rows **as they were before** the flip (audit trail
+    for the weekly review / S13 ``week`` command).
+
+    ``max_age_days=0`` expires every still-open row strictly older than
+    ``now`` (same-cadence CI use); negative values raise.
+    """
+    if max_age_days < 0:
+        raise ValueError(f"max_age_days must be ≥ 0, got {max_age_days}")
+    cutoff = (now - timedelta(days=max_age_days)).isoformat(timespec="seconds")
+    stale = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT * FROM proposals WHERE status = 'open' AND ts < ?"
+            " ORDER BY id ASC",
+            (cutoff,),
+        ).fetchall()
+    ]
+    for row in stale:
+        conn.execute(
+            "UPDATE proposals SET status = 'expired' WHERE id = ?",
+            (row["id"],),
+        )
+    return stale
 
 
 # --- dead_letter: schema-rejected LLM outputs (incl. injection strings) -----------
