@@ -80,7 +80,10 @@ TIMEOUTS: Final[dict[str, float]] = {
 }
 
 ALLOWED_MISSES: Final[int] = 2
-PUSH_TIMEOUT_S: Final[float] = 90.0
+# §5 one-shot push hop can take minutes (bounded reply wait inside the hop);
+# the in-flight kv attempt marker in scripts/openpaw_send.py keeps the
+# fire-discipline caps armed even if this kill-on-timeout lands mid-hop.
+PUSH_TIMEOUT_S: Final[float] = 600.0
 
 KEY_PAUSED: Final[str] = "paused"  # "1"/"0"
 KEY_WATCHLIST_HASH: Final[str] = "watchlist_hash"
@@ -251,6 +254,7 @@ class Supervisor:
         propose_module: Any | None = None,
         repo_root: Path | None = None,
         push_program: list[str] | None = None,
+        mirror_hash: bool = True,
     ) -> None:
         self.conn = conn
         self.clock: Clock = clock or (lambda: datetime.now(UTC))
@@ -262,15 +266,21 @@ class Supervisor:
         self.propose = propose_module or load_propose_module()
         self.repo_root = repo_root or self.propose.REPO_ROOT
         self.push_program = push_program
+        # Read-only introspection supervisors (status/watchlist CLI)
+        # construct with mirror_hash=False: they must not write kv (the
+        # bare DB may not even exist yet — Stage-D review MED-1).
+        self.mirror_hash = mirror_hash
+        self.warmup_done = not mirror_hash
         self.roster: list[str] = [str(s) for s in self.cfg.watchlist]
         self.timers = TimerTable(intervals=timer_names_for(self.roster))
         self._last_config_sig = _config_sig(self.cfg_path)
         self._rejected_hash: bytes | None = None
-        kv_set(
-            self.conn,
-            KEY_WATCHLIST_HASH,
-            hashlib.sha256(self.cfg_path.read_bytes()).hexdigest(),
-        )
+        if mirror_hash:
+            kv_set(
+                self.conn,
+                KEY_WATCHLIST_HASH,
+                hashlib.sha256(self.cfg_path.read_bytes()).hexdigest(),
+            )
 
     def _default_loader(self) -> Callable[[Path], Any]:
         from skills.semifin.config import load_watchlist_config  # CLI-only import
@@ -296,38 +306,91 @@ class Supervisor:
         return hashlib.sha256(self.cfg_path.read_bytes()).hexdigest()
 
     def refresh_watchlist(self) -> bool:
-        """S12b watch: apply validated ``watchlist.yaml`` changes.
+        """S12b watch: apply validated ``watchlist.yaml`` changes (roster-only).
 
         Returns True when the running roster changed. Unreadable or
         invalid content keeps the last-good roster and logs a supervisor
         warning row (visible via the status CLI's dead-letter table); the
         rejected content hash is remembered so one bad file warns once,
-        not on every tick.
+        not on every tick. Removals and metadata reloads apply here; a
+        *new symbol* raises — warming it up is a network call that must
+        go through :meth:`refresh_watchlist_async` (the loop's path,
+        Stage-D review MED-2). Tests that add symbols via wires should
+        call the async form; the CLI's mirror_hash=False supervisors
+        never warm up at all.
+        """
+        applied = self._detect_cfg_change()
+        if applied is None:
+            return False
+        cfg, roster, added, removed, sig = applied
+        self._apply_roster_change(cfg, roster, added, removed, self.clock(), sig)
+        return bool(added or removed)
+
+    async def refresh_watchlist_async(self) -> bool:
+        """S12b watch, awaiting the new-symbol warm-up (§5.1; MED-2).
+
+        Same as :meth:`refresh_watchlist` but roster *adds* register their
+        timer and await the (possibly network) warm-up, bounded by the
+        market timeout off the event loop — the form the running loop
+        calls every tick.
+        """
+        applied = self._detect_cfg_change()
+        if applied is None:
+            return False
+        cfg, roster, added, removed, sig = applied
+        now = self.clock()
+        for symbol in removed:
+            self._retire_symbol(symbol, now)
+        for symbol in added:
+            self._register_symbol(symbol, now)
+            await self.warmup_symbol(symbol, now)
+        self.cfg = cfg
+        self.roster = roster
+        self._last_config_sig = sig
+        self._rejected_hash = None
+        kv_set(self.conn, KEY_WATCHLIST_HASH, self.config_hash())
+        return True
+
+    def _register_symbol(self, symbol: str, now: datetime) -> None:
+        """Timer registration half of a roster add (no warm-up here)."""
+        name = market_timer_name(symbol)
+        self.timers.intervals[name] = MARKET_INTERVAL
+        self.timers.last_run[name] = None  # fresh: first due at the next wave
+        self.timers.miss_count[name] = 0
+
+    def _detect_cfg_change(
+        self,
+    ) -> tuple[Any, list[str], list[str], list[str], tuple[int, bytes]] | None:
+        """Shared S12b gate of refresh_watchlist / refresh_watchlist_async.
+
+        Returns None when nothing applies (unreadable/unchanged/invalid
+        content — warnings already logged); otherwise the parsed change
+        for the caller to apply (sync: no adds with warm-up; async:
+        registers timers + awaits warm-ups).
         """
         try:
             sig = _config_sig(self.cfg_path)
         except OSError as exc:
             self._warn("watchlist-unreadable", {"error": str(exc)[:200]})
-            return False
+            return None
         if sig == self._last_config_sig:
-            return False
+            return None
         if sig[1] == self._rejected_hash:
             self._last_config_sig = sig  # unchanged bad file: don't re-warn
-            return False
+            return None
         try:
             cfg = self._load_config(self.cfg_path)
         except Exception as exc:
             self._rejected_hash = sig[1]
             self._last_config_sig = sig
             self._warn("watchlist-invalid", {"error": str(exc)[:300]})
-            return False
+            return None
         new_order = [str(s) for s in cfg.watchlist]
         added = [s for s in new_order if s not in self.roster]
         removed = [s for s in self.roster if s not in new_order]
         # running roster = surviving agents in their order, then the additions
         roster = [s for s in self.roster if s not in removed] + added
-        self._apply_roster_change(cfg, roster, added, removed, self.clock(), sig)
-        return bool(added or removed)
+        return cfg, roster, added, removed, sig
 
     def _apply_roster_change(
         self,
@@ -339,35 +402,49 @@ class Supervisor:
         sig: tuple[int, bytes],
     ) -> None:
         for symbol in removed:
-            name = market_timer_name(symbol)
-            self.timers.intervals.pop(name, None)
-            self.timers.last_run.pop(name, None)
-            self.timers.miss_count.pop(name, None)
-            heartbeat_write(
-                self.conn,
-                agent=f"MARK-{symbol}",
-                ts=now.isoformat(timespec="seconds"),
-                status="retired",
-                detail="removed from watchlist.yaml (history kept)",
-            )
+            self._retire_symbol(symbol, now)
         for symbol in added:
             name = market_timer_name(symbol)
             self.timers.intervals[name] = MARKET_INTERVAL
             self.timers.last_run[name] = None  # fresh: first due at the next wave
             self.timers.miss_count[name] = 0
-            self.warmup_symbol(symbol, now)
+            if self.warmup_done:
+                # Stage-D review MED-2: the real ingest is a network call —
+                # only the async path may wait on it; introspection
+                # supervisors (mirror_hash=False) never warm up at all.
+                raise RuntimeError(
+                    "sync refresh_watchlist cannot add symbols; use the "
+                    "async loop path (refresh_watchlist_async)"
+                )
         self.cfg = cfg
         self.roster = roster
         self._last_config_sig = sig
         self._rejected_hash = None
-        kv_set(self.conn, KEY_WATCHLIST_HASH, self.config_hash())
+        if self.mirror_hash:
+            kv_set(self.conn, KEY_WATCHLIST_HASH, self.config_hash())
 
-    def warmup_symbol(self, symbol: str, now: datetime) -> None:
+    def _retire_symbol(self, symbol: str, now: datetime) -> None:
+        """Roster removal half: retire the timer, keep the DB history."""
+        name = market_timer_name(symbol)
+        self.timers.intervals.pop(name, None)
+        self.timers.last_run.pop(name, None)
+        self.timers.miss_count.pop(name, None)
+        heartbeat_write(
+            self.conn,
+            agent=f"MARK-{symbol}",
+            ts=now.isoformat(timespec="seconds"),
+            status="retired",
+            detail="removed from watchlist.yaml (history kept)",
+        )
+
+    async def warmup_symbol(self, symbol: str, now: datetime) -> None:
         """New-symbol warm-up: backfill candles before its first MARK brief.
 
         In production this runs the S04 ingest (``candles.ingest_symbol``,
-        network); tests inject a fake via ``SupervisorWire.ingest``. A
-        failure is a logged warning, never a roster-change failure.
+        network) off the event loop via ``to_thread`` and bounded by the
+        market timeout (§5: a slow ingest must not hang the tick); tests
+        inject a fake via ``SupervisorWire.ingest``. A failure is a logged
+        warning, never a roster-change failure.
         """
         try:
             if self.wire.ingest is not None:
@@ -376,7 +453,15 @@ class Supervisor:
                 from skills.semifin import market_client
                 from src import candles
 
-                written = candles.ingest_symbol(market_client.CANDLES_DIR, symbol, "1d")
+                written = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        candles.ingest_symbol,
+                        market_client.CANDLES_DIR,
+                        symbol,
+                        "1d",
+                    ),
+                    TIMEOUTS["market"],
+                )
             if written > 0:
                 heartbeat_write(
                     self.conn,
@@ -423,16 +508,24 @@ class Supervisor:
         """One-shot push argv; ``push_program`` is the test/CLI seam."""
         if self.push_program is not None:
             return [*self.push_program, "--file", str(file)]
-        return [sys.executable, "scripts/openpaw_send.py", "--file", str(file)]
+        return [
+            sys.executable,
+            str(self.repo_root / "scripts" / "openpaw_send.py"),
+            "--file",
+            str(file),
+        ]
 
     async def push_non_hold(self, written: list[tuple[str, str, Path]]) -> int:
         """§5.2: one bounded subprocess spawn per rendered non-HOLD file.
 
-        The bot is never conversed with (exit 0/1 contract); a spawn
+        The bot is never conversed with (exit 0/2/1 contract); a spawn
         failure or timeout is a logged skip — never a loop crash. The
         fire-discipline caps (1/h, 3/day per symbol, per-proposal once)
-        live inside scripts/openpaw_send.py's kv state. Push defaults
-        OFF (``push_enabled()`` gate) so tests and demos stay hermetic.
+        live inside scripts/openpaw_send.py's kv state, whose in-flight
+        attempt marker is persisted before the transport runs — a kill
+        on timeout here cannot re-arm the caps (Stage-D review HIGH-2).
+        Push defaults OFF (``push_enabled()`` gate) so tests and demos
+        stay hermetic.
         """
         if not self.push_enabled() or not written:
             return 0
@@ -463,13 +556,17 @@ class Supervisor:
                 continue
             if code == 0:
                 _beat(self.conn, "PUSH", self.clock, "ok", f"sent {file.name}")
-            elif code == 1:
+            elif code in (1, 2):
                 _beat(
                     self.conn,
                     "PUSH",
                     self.clock,
                     "skipped",
-                    f"{file.name} (bot down/transport)",
+                    (
+                        f"{file.name} (bot down/transport)"
+                        if code == 1
+                        else f"{file.name} (fire-discipline skip)"
+                    ),
                 )
             else:
                 _beat(
@@ -673,7 +770,7 @@ class Supervisor:
         """
         if self.paused():
             return {"paused": True}
-        self.refresh_watchlist()
+        await self.refresh_watchlist_async()
         now = self.clock()
         due = self.timers.due_agents(now)
         market_dues = [
@@ -801,7 +898,11 @@ class Supervisor:
             await self._run_and_beat_scout()
             return {"last_run": kv_get(self.conn, "scout_last_run")}
         if kind == "proposal":
-            written = self.run_proposal_cycle()
+            try:
+                written = self.run_proposal_cycle()
+            except Exception as exc:
+                self._record_miss("proposal", exc)
+                return {"error": str(exc)[:200]}
             self.timers.mark("proposal", now)
             _beat(
                 self.conn,
@@ -812,7 +913,11 @@ class Supervisor:
             )
             await self.push_non_hold(written)
             return {"written": [(s, a, str(p)) for s, a, p in written]}
-        # news / sector: budget-gated manual cycle (§6.3)
+        # news / sector: §6.3 manual cycle — per-kind switch first, then
+        # the budget pre-gate.
+        if not self._kind_enabled(kind):
+            self._record_skip(kind, "disabled by config")
+            return {"skipped": "disabled"}
         if not self.budget_left(now):
             self._record_skip(kind, "budget ceiling hit (pre-gate)")
             return {"skipped": "budget-hit"}

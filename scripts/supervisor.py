@@ -4,6 +4,7 @@
 Usage::
 
     .venv/bin/python scripts/supervisor.py run [--poll 30] [--cfg …] [--db …]
+
     .venv/bin/python scripts/supervisor.py run-once market|news|sector|proposal|scout
     .venv/bin/python scripts/supervisor.py status
     .venv/bin/python scripts/supervisor.py watchlist
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
@@ -153,6 +155,23 @@ def _open(db_path: str | None):
     return open_db(path, check_same_thread=False)
 
 
+def _open_ro(db_path: str | None) -> sqlite3.Connection | None:
+    """Read-only state-DB open for introspection (status/watchlist).
+
+    Returns None — instead of creating the file — when the DB does not
+    exist yet: the read-only CLI must never mkdir ``data/`` (Stage-D
+    review MED-1). WAL databases open fine under ``mode=ro`` once their
+    ``-wal``/``-shm`` sidecars exist; they are created by the writing
+    supervisor, and a clean WAL DB without sidecars still reads.
+    """
+    path = Path(db_path) if db_path else default_path()
+    if not path.exists():
+        return None
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.cmd == "pause":
@@ -194,19 +213,37 @@ def main(argv: list[str] | None = None) -> int:
         conn.close()
 
 
-def _bare_supervisor(args: argparse.Namespace) -> Supervisor:
-    """Read-only introspection supervisor (empty wire; no agents built)."""
-    return Supervisor(
-        _open(args.db),
-        cfg_path=Path(args.cfg) if args.cfg else None,
-        wire=SupervisorWire(market_tools_factory=lambda _s: {}),
+def _bare_supervisor(
+    args: argparse.Namespace,
+) -> tuple[Supervisor, sqlite3.Connection] | None:
+    """Read-only introspection supervisor (no writes, no agents built).
+
+    The DB opens read-only via URI ``mode=ro`` and the supervisor is built
+    with ``mirror_hash=False`` so construction writes nothing (Stage-D
+    review MED-1). Missing DB ⇒ (None, None) — callers print a polite
+    error and exit 1 instead of silently creating data/.
+    """
+    conn = _open_ro(args.db)
+    if conn is None:
+        return None
+    return (
+        Supervisor(
+            conn,
+            cfg_path=Path(args.cfg) if args.cfg else None,
+            wire=SupervisorWire(market_tools_factory=lambda _s: {}),
+            mirror_hash=False,
+        ),
+        conn,
     )
 
 
 def cmd_status(args: argparse.Namespace) -> int:
     """Read-only §5 state: timers, heartbeats, budget, paused, roster hash."""
-    sup = _bare_supervisor(args)
-    conn = sup.conn
+    bare = _bare_supervisor(args)
+    if bare is None:
+        print(f"no state DB at {args.db or default_path()} — run the supervisor first")
+        return 1
+    sup, conn = bare
     try:
         print(f"paused: {'yes' if sup.paused() else 'no'}")
         print(
@@ -253,7 +290,11 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 def cmd_watchlist(args: argparse.Namespace) -> int:
     """S12b roster introspection: yaml roster + per-agent timer state."""
-    sup = _bare_supervisor(args)
+    bare = _bare_supervisor(args)
+    if bare is None:
+        print(f"no state DB at {args.db or default_path()} — run the supervisor first")
+        return 1
+    sup, _conn = bare
     try:
         print(f"sector: {sup.cfg.sector.name}")
         print(f"roster ({len(sup.roster)}):")

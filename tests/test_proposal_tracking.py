@@ -5,9 +5,12 @@ Covers the §12 Stage D tracking deliverable: the §8 auto-expire write
 ``PROPOSAL_EXPIRE_MAX_AGE_DAYS``), the ``proposals`` lifecycle
 read/annotate helpers (proposal_get, proposal_set_note) and the
 ``scripts/propose.py`` subcommands ``list``/``show``/``mark``/``week``
-(weekly review → ``notes/experiments.md``). Deterministic ``now`` injection
-everywhere; money as decimal strings when amounts appear (§11); no LLM, no
-network.
+``scripts/propose.py`` subcommands ``list``/``show``/``mark``/``week``
+(weekly review → ``notes/experiments.md``). Seeds are relative to the
+real clock at test runtime (see the NOW comment below) so the §8
+auto-expire and weekly-review assertions hold on any run date.
+Deterministic ``now`` injection everywhere; money as decimal strings
+when amounts appear (§11); no LLM, no network.
 """
 
 from __future__ import annotations
@@ -33,11 +36,18 @@ from src.db import open as open_db
 
 ROOT = Path(__file__).resolve().parents[1]
 
-NOW = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+# Relative-seed convention (Stage-D review HIGH-1): every timestamp in this
+# module is derived from the *real* clock at test runtime (never a pinned
+# wall-clock date), so the §8 auto-expire (7 d) and weekly-review ISO-week
+# assertions stay valid on any day the suite runs. Where an "old" row must
+# be a *different ISO week* than NOW, seed it 10 days back — always a
+# previous ISO week, no boundary arithmetic needed.
+NOW = datetime.now(UTC).replace(microsecond=0)
 NOW_TEXT = NOW.isoformat(timespec="seconds")
 OLD_TEXT = (NOW - timedelta(days=10)).isoformat(timespec="seconds")
 FRESH_TEXT = (NOW - timedelta(minutes=5)).isoformat(timespec="seconds")
 CUTOFF_TEXT = (NOW - timedelta(days=2)).isoformat(timespec="seconds")
+WEEK_LABEL = f"{NOW.isocalendar()[0]}-W{NOW.isocalendar()[1]:02d}"
 
 
 @pytest.fixture()
@@ -382,7 +392,7 @@ def test_propose_week_appends_block_with_counts(
     # week's proposal counts (its ts predates the week window)
     assert "auto-expired 1 open proposal(s)" in out
     text = (tmp_path / "notes" / "experiments.md").read_text(encoding="utf-8")
-    assert "## Weekly review 2026-W52" in text
+    assert f"## Weekly review {WEEK_LABEL}" in text
     assert "- proposals created: 1" in text
     assert "- status: open 1" in text and "acted 1" not in text
     assert "- action counts: BUY 1" in text
