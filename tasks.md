@@ -26,10 +26,10 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S11 | OpenPaw push hop | gate✓ review✓ (F2 fixed) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
 | S10b | `screen_candidates()` tool | gate✓ review✓ | lane/scout · ☑ | 571537a / merged c8b1cf8 |
 | S10c | Scout agent + CandidateBrief | gate✓ 444 review✓ | lane/scout2 · ☑ | 807410d (merged) |
-| S13 | Proposal tracking CLI | gate✓ 515 review pending | lane/tracking · ☑ | 986daca / merged 0a54891 |
-| S12c | Pull HOWTO for assistant | gate✓ 515 (recipes fixture-verified) | lane/tracking (docs) · ☑ | 986daca / merged 0a54891 |
-| S12 | Supervisor core | gate✓ 501 (+26) review pending | lane/supervisor · ☑ | b5bb0af / this merge |
-| S12b | Runtime-watchlist dynamics | gate✓ 501 review pending | lane/supervisor · ☑ | b5bb0af / this merge |
+| S13 | Proposal tracking CLI | gate✓ 552 review✓ (fix-d1) | lane/tracking · ☑ | 986daca / merged 0a54891 |
+| S12c | Pull HOWTO for assistant | gate✓ 552 review✓ (recipe contract fixed) | lane/tracking (docs) · ☑ | 986daca / merged 0a54891 |
+| S12 | Supervisor core | gate✓ 551 review✓ (fix-d1) | lane/supervisor · ☑ | b5bb0af / merged a4d1acb |
+| S12b | Runtime-watchlist dynamics | gate✓ 551 review✓ (fix-d1) | lane/supervisor · ☑ | b5bb0af / merged a4d1acb |
 | S15 | Stock backtester (optional, M5) | ☐ | master (serial) | — |
 
 ## Log
@@ -116,3 +116,4 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 - 2026-12-24 13:20 — lane/supervisor merged (a4d1acb): S12+S12b, master gate 541 (66 new tests this wave), ruff clean; D1 wave complete (all 4 Stage-D steps now on master).
  - 2026-12-24 13:35 — M4 EXIT DEMO: run-once proposal via CLI emits BUY + file for levels-rich IFX.DE seeds (HOLD-skip path verified for plain seeds); TimerTable 2-miss freeze; hourly budget pre-gate (3rd call over ceiling blocked); pause/resume kv flag flips status output; howto recipes fixture-verified (S12c tests). review agent in flight.
  - 2026-12-24 14:15 — Stage-D review: BOTH commits fix-needed. HIGH×2: (1) fixture tests time-bombed (fixed 2026-W52/12:00Z anchors expire vs real clock — pull-howto recipe tests + tracking week labels); (2) push subprocess kill@90s after send-but-before-persist defeats fire-discipline caps (duplicate push on slow replies). MEDIUM×5: status/watchlist write kv (not read-only, lock-crash under live loop), warmup sync network fetch on loop unbounded, _push_args CWD-relative path, recipe-1 newest-row contract wrong (id-order) + test under-asserts, recipe/recipe-4 date windows. LOW: expire non-atomic, run-once error handling, skip-exit-0 mislabel. Invariants verified clean (Decimal/order/secrets/ro/deterministic). Fix lane next.
+- 2026-12-24 14:50 — stage-D fix lane merged (7bf96b3): all 9 findings fixed (2 HIGH: relative-seed fixtures + push attempt-marker-before-send w/ 600s cap; 5 MED: ro-introspection, bounded async warmup, absolute push path, recipe-1 scoped-max, atomic expire; 3 LOW). Master 552 tests, ruff clean. M4 gate: review✓.
