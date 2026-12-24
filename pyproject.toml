@@ -28,6 +28,16 @@ max-args = 8
 # kept verbatim); E501: long message strings and §-prose kept verbatim.
 "src/depot.py" = ["RUF001", "RUF002", "RUF003", "E501", "PLR2004", "PLC0415"]
 "src/risk.py" = ["RUF001", "RUF002", "RUF003", "E501", "N812", "PLC0415"]
+# supervisor: lazy optional imports (config/agents/yfinance clients load only
+# in real runs — tests inject fakes and must not touch network modules);
+# E501: §-prose lines kept verbatim; PLR0912/0911: the tick/retry fan-out is
+# one explicit flat pipeline (§5); UP041: wait_for raises TimeoutError.
+"src/supervisor.py" = [
+    "E501", "PLR0912", "PLR0911", "PLC0415", "UP041",
+]
+# supervisor CLI: lazy live-path imports (market_client/scripts.agent load
+# only in real runs; introspection subcommands never import ollama/yfinance).
+"scripts/supervisor.py" = ["PLC0415"]
 # candles: yfinance is imported lazily so a missing package only breaks ingest
 "src/candles.py" = ["PLC0415"]
 "src/agent.py" = ["PLR0913", "PLR0917"]

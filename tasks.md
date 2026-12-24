@@ -26,10 +26,10 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S11 | OpenPaw push hop | gate✓ review✓ (F2 fixed) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
 | S10b | `screen_candidates()` tool | gate✓ review✓ | lane/scout · ☑ | 571537a / merged c8b1cf8 |
 | S10c | Scout agent + CandidateBrief | gate✓ 444 review✓ | lane/scout2 · ☑ | 807410d (merged) |
-| S12 | Supervisor core | ☐ | lane/orch | — |
-| S12b | Runtime-watchlist dynamics | ☐ | lane/orch | — |
 | S13 | Proposal tracking CLI | gate✓ 515 review pending | lane/tracking · ☑ | 986daca / merged 0a54891 |
 | S12c | Pull HOWTO for assistant | gate✓ 515 (recipes fixture-verified) | lane/tracking (docs) · ☑ | 986daca / merged 0a54891 |
+| S12 | Supervisor core | gate✓ 501 (+26) review pending | lane/supervisor · ☑ | b5bb0af / this merge |
+| S12b | Runtime-watchlist dynamics | gate✓ 501 review pending | lane/supervisor · ☑ | b5bb0af / this merge |
 | S15 | Stock backtester (optional, M5) | ☐ | master (serial) | — |
 
 ## Log
@@ -112,3 +112,4 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   Bonus: §5.3 HOWTO pointer added to the S11 push prompt footer
   (PUSH_PROMPT_FOOTER). 40 new tests, gate 515 passed, ruff/black clean.
 - 2026-12-24 12:55 — lane/tracking merged (0a54891): S13+ S12c, gate 515 master, ruff clean; stage-D review pending supervisor lane.
+- 2026-12-24 — S12+S12b code-complete on lane/supervisor (§5/§5.1/§5.2): src/supervisor.py (TimerTable, hourly budget pre-gate budget_llm_calls_<YYYYMMDDHH>, pause via kv paused, deterministic proposal barrier reusing propose.py internals, opt-in one-shot push subprocess) + scripts/supervisor.py CLI (run/run-once/status/watchlist/pause/resume, subcommand-level --cfg/--db). S12b: mtime+sha256 watch check each tick; invalid ⇒ last-good roster + one supervisor dead-letter warning per bad content; add ⇒ warm-up ingest + fresh timer; remove ⇒ retired heartbeat, timers dropped, briefs kept; kv watchlist_hash mirrored. 26 new tests, gate 501 passed, ruff clean, black applied. Awaiting review before merge (not merged to master).
