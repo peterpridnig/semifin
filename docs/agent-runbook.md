@@ -234,7 +234,30 @@ The agent answers with grounded tool data, exact decimal money, and ends with
   `results/proposals/*.md`; the chat agent never invents proposal text.
 - Refusals (orders/config edits) are fixed strings — see §11 of the source.
 
-## 7. Gotchas / invariants
+## 7. Is it actually running? (liveness check)
+
+`status` is DB introspection and cannot prove the loop process is alive —
+a stopped supervisor leaves its last timer stamps frozen. Three checks, in order:
+
+```bash
+pgrep -af "supervisor.py run"      # (1) process exists?
+tmux ls | grep semifin             # (2) and it is the tmux-managed session?
+```
+
+(3) **Delta-test** — if (1)/(2) pass but the loop may be hung (e.g. stuck
+transport), call `supervisor.py status` twice a few minutes apart: a live
+loop's `last=` stamps or heartbeats must advance; a hung one stays frozen.
+
+Decoding `status` correctly (two different questions):
+
+- **Has it ever run here?** timer `last=` stamps + heartbeat rows (both empty = never completed a cycle against this DB)
+- **Is it alive *now*?** only provable by the process checks above; `paused: no` proves "not paused", nothing about the process being alive
+- Cadence expectation while live: `market-<SYMBOL>` every ≤30 min, `news`/`proposal` hourly, `sector` every 2 h, `scout` daily
+
+`scripts/agent.py` is a foreground command — it is running exactly while its
+prompt (or `--loop`) is waiting; no separate liveness concept applies.
+
+## 8. Gotchas / invariants
 
 - **Never hardcode API keys.** Env vars (e.g. `OLLAMA_HOST`, `OLLAMA_MODEL`) or a git-ignored `.env` only.
 - **No real orders exist anywhere**; proposals are gated by `src/risk.py` R1–R8 + killswitch, which no LLM can override.
