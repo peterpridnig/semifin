@@ -101,11 +101,14 @@ def news_prompt(
         ],
         "task": (
             "Return NewsBrief JSON only for the strongest cross-symbol news "
-            "signal in the items: headline, affected_symbols (subset of the "
-            "items' symbols), direction (bullish/bearish/neutral), confidence "
-            "0..1, event_date (ISO or null), summary. Every source URL must "
-            "come verbatim from the items' url fields; use at least 2 URLs. "
-            "No other keys."
+            "signal in the items — exactly these keys, no others, no markdown "
+            "fences: created_ts (ISO 'YYYY-MM-DDTHH:MM:SS', timestamp of this "
+            "brief = as_of), schema_version (the NUMBER 2, not \"2\"), kind "
+            "'news', headline, affected_symbols (subset of the items' "
+            "symbols), direction (bullish/bearish/neutral), confidence as a "
+            "DECIMAL STRING in quotes (\"0.5\" never 0.5), event_date (ISO or "
+            "null), summary, sources (array of at least 2 URLs copied "
+            "verbatim from the items' url fields)."
         ),
     }
 

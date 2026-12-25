@@ -145,12 +145,16 @@ def sector_prompt(
         "sector_news": [_clean_item(it) for it in news_items],
         "task": (
             "Return SectorBrief JSON only for the cross-cutting sector view in "
-            "the proxy/peer histories: sector name, regime (crisis/normal/"
-            "calm), direction (bullish/bearish/neutral/range-bound), bias "
-            "-1..1, confidence 0..1, correlation_flags, fx_impact as a map "
-            "currency → ratio in [-1, +1] (e.g. {'USD': '-0.30'}), "
-            "calendar_risks. Use only data present in the histories and news "
-            "items; no other keys."
+            "the proxy/peer histories — exactly these keys, no others, no "
+            "markdown fences: created_ts (ISO 'YYYY-MM-DDTHH:MM:SS', = "
+            "as_of), schema_version (the NUMBER 2, not \"2\"), kind 'sector', "
+            "sector name, regime (crisis/normal/calm), direction "
+            "(bullish/bearish/neutral/range-bound), bias as a DECIMAL STRING "
+            "in quotes between -1 and 1 (\"-0.4\" never -0.4), confidence as "
+            "a DECIMAL STRING in quotes between 0 and 1, correlation_flags "
+            "(array), fx_impact as a map currency → DECIMAL STRING in [-1, "
+            "+1] (e.g. {\"USD\": \"-0.30\"}), calendar_risks (array). Use "
+            "only data present in the histories and news items."
         ),
     }
 

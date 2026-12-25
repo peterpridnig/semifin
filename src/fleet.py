@@ -133,14 +133,15 @@ def market_prompt(
         "task": (
             "Return MarketBrief JSON only, matching the schema exactly: "
             "top-level keys created_ts (ISO timestamp 'YYYY-MM-DDTHH:MM:SS'), "
-            "schema_version 2, kind 'market', symbol verbatim, regime "
+            "schema_version as the NUMBER 2 (an integer, not the string "
+            "\"2\"), kind 'market', symbol verbatim, regime "
             "(crisis/normal/calm), direction, bias and confidence as DECIMAL "
             "STRINGS in quotes (e.g. \"bias\": \"0.35\" — never JSON numbers/"
-            "floats), levels dict of decimal strings, metrics optional dict, "
-            "flags list, notes optional dict (regime_rationale, "
-            "direction_rationale, key_setup), assumptions list, disclaimer "
-            "string. Levels must come from the quoted history, never "
-            "invented. No markdown fences around the JSON."
+            "floats), levels dict of decimal strings, flags list of short "
+            "snake_case tags. Return ONLY these keys — no extra keys (never "
+            "add metrics, notes, assumptions or disclaimer). Levels must "
+            "come from the quoted history, never invented. No markdown "
+            "fences around the JSON."
         ),
     }
 
