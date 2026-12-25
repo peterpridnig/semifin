@@ -4,6 +4,25 @@ A compact how-to for starting/stopping/observing the SemiFin agent pair, usable 
 All commands assume repo root `/home/peter/ai/semifin` and the venv (`.venv/bin/python`).
 Everything below is **read-only / proposals-only**: no order placement exists anywhere; push to HAL stays off until opted in. Not financial advice.
 
+## 0. Current state — what is live (update 2026-12-25)
+
+Production facts as of 2026-12-25 ~17:00 UTC, the reference point to resume
+from after any interruption (re-check with §7 liveness + `status`):
+
+| Item | State |
+|---|---|
+| Supervisor loop | tmux session `semifin`, `scripts/supervisor.py run` |
+| Budget preset | `weekly15` → cap 6 LLM calls/h (some agents skipped per hour = normal) |
+| Watchlist | `config/watchlist.yaml`: IFX.DE, MXL, AMS.SW, INTC |
+| Cadences live | market 30 min/symbol, news hourly, sector 2 h, scout daily |
+| DB | `data/state.db` — briefs 34 market / 2 news / 2 sector, proposals 3, dead-letter 51 (all historical, pre-fix) |
+| Model | `glm-5.3-flash:cloud` (tier B) / `glm-5.3:cloud` (tier A) via local ollama |
+| Push to HAL | **off** (opt-in only) |
+
+If the loop is dead: restart with §1(b); if it hung (closed sockets, 0 % CPU)
+it may predate the 2026-12-25 yfinance socket-timeout fix — check
+`git log --oneline -5` and pull first, then restart into master.
+
 ## 1. Starting
 
 **(a) Interactive research agent (chat, on-demand):**
@@ -278,7 +297,12 @@ prompt (or `--loop`) is waiting; no separate liveness concept applies.
 - **No real orders exist anywhere**; proposals are gated by `src/risk.py` R1–R8 + killswitch, which no LLM can override.
 - **Money math is Decimal**, never float, across the tool layer.
 - **Read the DB `mode=ro`** from anything that isn't the supervisor itself, or use `run-once` / `status` / `watchlist` which already handle this.
-- **First-run caveat**: supervisor budget resets to `used=0/40` each hour; market/news/sector agents hit the network (yfinance + news feeds) on their first cycles; `agent.py` hits local ollama.
+- **First-run caveat**: fresh DBs start in full mode (`used=0/40` per hour);
+  the shipped production DB runs the user-chosen `weekly15` preset
+  (`used=0/6`). Market/news/sector agents hit the network (yfinance + news
+  feeds) on their first cycles; `agent.py` hits local ollama. Switch presets
+  via `src.db.open(...)` + `apply_budget_preset` (see §9 recipes) or edit
+  `config/watchlist.yaml` `budget_preset:`.
 - **Push to HAL is off by default**: briefs/proposals remain pull-only until you set `push_enabled: yes` (cfg `PUSH` or kv key). Fire discipline never depends on this flag.
 - **roster changes** (edit `config/watchlist.yaml`) are picked up at the next wave boundary; additions trigger a warmup ingest (network), removals retire the symbol cleanly.
 

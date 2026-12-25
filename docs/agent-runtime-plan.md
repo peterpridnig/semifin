@@ -1,9 +1,14 @@
 # SemiFin — Concurrent Agent Runtime Plan
 
 *2026-12-22 · Implements `docs/full-proposal.md` @ `5892b06` (§3–§6; stages B–D).
-Status: PLAN ONLY — no code built yet. This doc is the concurrency/implementation
-layer for the design already scoped there; it changes nothing about scope,
-cadences, model tiers or the proposals-only guard.*
+Status: **BUILT & LIVE** (update 2026-12-25) — all sections below implemented
+and running in production per `tasks.md` (Stage D closed 2026-12-24, M4 ✓).
+Deviations from the plan as written: single tmux-supervisor process is
+thread+coroutine hybrid (`src/supervisor.py` + `scripts/supervisor.py` CLI);
+tier-A model is `glm-5.3:cloud` tier-B `glm-5.3-flash:cloud` (both via local
+ollama); the hourly budget default became a **preset** (`weekly15` = 6 calls/h)
+chosen by the user; S15 backtester still open. Operational how-to lives in
+`docs/agent-runbook.md`. Original plan text below is kept for design reference.*
 
 ---
 
@@ -168,5 +173,12 @@ the `weekly15` preset runs ~5 calls/h.
 
 ---
 
+
 *Next actionable step: S04b transport/spend plumbing (`src/llm.py` skeleton +
 `logs/llm_calls.jsonl` writer), since every later stage plugs into it.*
+
+**Update 2026-12-25:** S04b and everything after is done (see `tasks.md`);
+production runs under the `weekly15` preset (6 calls/h) with the §11 cadences
+as configured; the §8/§9 test fakes and hazards list proved out during the
+live bring-up (wave hangs were root-caused to missing socket timeouts —
+fixed in `skills/semifin/market_client.py` via a 30 s global default).

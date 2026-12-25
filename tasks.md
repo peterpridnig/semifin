@@ -118,3 +118,30 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
  - 2026-12-24 14:15 — Stage-D review: BOTH commits fix-needed. HIGH×2: (1) fixture tests time-bombed (fixed 2026-W52/12:00Z anchors expire vs real clock — pull-howto recipe tests + tracking week labels); (2) push subprocess kill@90s after send-but-before-persist defeats fire-discipline caps (duplicate push on slow replies). MEDIUM×5: status/watchlist write kv (not read-only, lock-crash under live loop), warmup sync network fetch on loop unbounded, _push_args CWD-relative path, recipe-1 newest-row contract wrong (id-order) + test under-asserts, recipe/recipe-4 date windows. LOW: expire non-atomic, run-once error handling, skip-exit-0 mislabel. Invariants verified clean (Decimal/order/secrets/ro/deterministic). Fix lane next.
 - 2026-12-24 14:50 — stage-D fix lane merged (7bf96b3): all 9 findings fixed (2 HIGH: relative-seed fixtures + push attempt-marker-before-send w/ 600s cap; 5 MED: ro-introspection, bounded async warmup, absolute push path, recipe-1 scoped-max, atomic expire; 3 LOW). Master 552 tests, ruff clean. M4 gate: review✓.
 - 2026-12-24 15:00 — **M4 CLOSED ✅** — 4/4 Stage-D steps merged + review✓ (fixes via lane/fix-d1 845addb → merge 7bf96b3); master 552 tests, ruff clean. Post-fix run-once BUY re-verified. Token: 73.8% weekly / 49.1% session; next warn 78.8% (weekly resets in 3 days). Optional remaining: M5 (S15 backtester) + deferred cosmetic nits (pre-existing black debt in src/budget.py, src/risk.py + B2 cosmetic nits).
+
+- 2026-12-24 15:30 → 2026-12-25 — **PRODUCTION BRING-UP (post-M4)**: supervisor
+  loop live in tmux `semifin` with watchlist IFX.DE/MXL/AMS.SW/INTC. Bug wave
+  root-caused & fixed (all gate-green, pushed to origin/master):
+  - `dc13878` market prompt payload contract (MarketBrief strict: no extras,
+    schema_version literal 2) → MARK dead-letters cleared;
+  - `69c0220` yfinance hang root fix: 30 s socket default timeout in
+    `skills/semifin/market_client.py::_yf_module` (loop hung on dead TLS
+    CLOSE-WAIT sockets);
+  - `749222e` news/sector prompt payload contracts (exact keys, quoted
+    decimals, created_ts, ≤512-char URLs);
+  - `99d9888` drought brief: empty-sources NewsBrief valid (holiday feeds)
+    instead of prose refusal; `02ca546` URL cap 300→512 (Google News redirects);
+  - `8c8f6d9` agent.py chat CLI: TOOL_CALL wire syntax taught + ollama
+    Response-object reply parsing (11 read-only tools verified live).
+- 2026-12-25 ~14:30 — first fully clean waves: 4/4 market + news/2 + sector/2
+  briefs persisted, no dead-letters after URL fix; hang-free ≥3 waves.
+- 2026-12-25 15:32+ — loop verified live & on-cadence (heartbeats advancing,
+  15:31 briefs); `weekly15` (cap 6/h) restored as production budget preset —
+  hourly skips under the cap are expected behavior, waves retry next hour.
+- 2026-12-25 17:15 — **DOCS RESUME-SYNC**: §9 DB-questions added to runbook
+  (`ac4c40d`); README quick-start + layout, AGENTS.md resume-point section,
+  runtime-plan BUILT&LIVE status header + production runbook §0 snapshot all
+  updated so any future session can resume from tasks.md + runbook alone.
+  Open items: S15 backtester (optional M5), cosmetic black debt
+  (src/budget.py, src/risk.py), optional `read_brief` chat-CLI tool, MXL
+  candle backfill (0 rows in data/candles).
