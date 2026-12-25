@@ -143,6 +143,8 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
 
 def make_ollama_transport(
     model: str | None = None,
+    *,
+    think: bool | None = False,
 ) -> Callable[[JsonDict], JsonDict]:
     """Thin ``ollama.chat`` callable matching BaseAgent's LLM_TRANSPORT.
 
@@ -167,7 +169,10 @@ def make_ollama_transport(
                 {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
             ],
             format="json",
-            think=False,  # thinking models put JSON in thinking, TOOL_CALL in reply
+            # think=None keeps the model's native routing (cloud glm models
+            # return the JSON payload in content and reasoning in thinking —
+            # forcing False flips GLM-flash into TOOL_CALL mode instead).
+            think=think,
         )
         return {"reply": response["message"]["content"]}
 
