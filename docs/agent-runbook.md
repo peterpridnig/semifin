@@ -348,11 +348,172 @@ The market/news/sector agents persist every validated brief in the
 ### How to query (another agent or shell)
 Python: `from src.db import brief_list_rows; ...` (read-only opener
 `open(path, check_same_thread=False)` or SQLite `mode=ro` URI).
-CLI one-liner (safe: ro-URI):
+Python one-liner (safe: ro-URI; there is no sqlite3 CLI on this machine —
+§10.2):
 
-    sqlite3 "file:data/state.db?mode=ro" \
-      "SELECT ts, substr(json,1,120) FROM briefs WHERE kind='market' ORDER BY id DESC LIMIT 5"
+    .venv/bin/python -c "
+import sqlite3
+c = sqlite3.connect('file:data/state.db?mode=ro', uri=True)
+print(*c.execute(\"SELECT ts, substr(json,1,120) FROM briefs WHERE kind='market' ORDER BY id DESC LIMIT 5\"), sep='\n')"
 
 The chat CLI (scripts/agent.py) does NOT read the briefs table — its
 tools are quote/news/depot only; run these recipes directly or via a
 read-only DB helper.
+
+## 10. User's guide to the state database (direct access)
+
+What follows is the same access path `status`/`watchlist` use under the
+hood, opened up for the user. No special tooling is needed; everything
+can be done from the shell while the supervisor keeps running.
+
+### 10.1 Where the data lives
+
+- Single SQLite file: **`data/state.db`** (plus its `-wal`/`-shm`
+  journal sidecars while the loop writes). Created on first supervisor run.
+- **Not** in `state.db`: live quotes/FX (fetched on the spot from
+  yfinance, never stored), and per-symbol OHLCV history
+  (`data/candles/<SYMBOL>.db`, one small file per symbol).
+- News items are fetched live over HTTP each cycle and *not* stored as
+  rows — only the validated NewsBrief summaries and per-feed dedupe
+  windows land in `state.db`.
+
+### 10.2 The one safety rule: open read-only
+
+Never open `data/state.db` with a plain connection (that can lock or even
+create a journal alongside the live writer). Use the **`mode=ro` URI**.
+
+There is **no `sqlite3` CLI on this machine** (checked 2026-12-25; install
+with `apt install sqlite3` if you want it) — use the venv Python, which is
+at least as good and already knows the schema:
+
+```bash
+.venv/bin/python - << 'EOF'
+import sqlite3
+c = sqlite3.connect("file:data/state.db?mode=ro", uri=True)
+print(*c.execute("SELECT 1"), sep="\n")
+EOF
+```
+
+If sqlite3 CLI is unavailable, `scripts/supervisor.py status|watchlist`
+and the §9 Python recipes cover the same reads via `src.db`.
+
+### 10.3 Schema map (9 tables)
+
+| Table | Contents | How fresh |
+|---|---|---|
+| `briefs` | Every validated agent payload: `kind` (market/news/sector), `ts` ISO-8601 UTC, `json` (pydantic-brief) | per cadence: market 30 min/symbol, news hourly, sector 2 h |
+| `proposals` | Scored decisions: symbol, action, entry_zone, stop, target_1/2, horizon, size_hint, confidence, risk_flags, full `json`, `status` | on every proposal wave |
+| `candidates` | Screener/scout rows (momentum/news_score/idea/bear_case, `status`) | daily scout; empty until anything scores through |
+| `holdings` | Optional FIFO ledger rows (symbol, side, qty, price, fee); override `config/depot.yaml` per symbol | only if the user adds rows |
+| `depot_snapshot` | Cached depot context key/value + `computed_at` | on proposal waves |
+| `heartbeats` | One row per agent run completion: agent, ts, status (ok/skipped/error), detail | per run, all agent kinds |
+| `dead_letter` | Failed payloads/transports: agent, reason, raw `json` (replayable) | per failure |
+| `kv` | Timers, `budget_llm_calls_<YYYYMMDDHH>` counters, `budget_preset`, `paused`, `push_enabled`, `watchlist_hash`, news seen-GUID windows (`news_client:<sha>:seen`) | every loop tick/wave |
+| (sidecar) | Candle stores `data/candles/<SYMBOL>.db` — get_history source | per market wave |
+
+Money-like columns (`qty`, `price`, `fee`, `entry_zone`, `stop`,
+`target_*`) are TEXT holding **exact-decimal strings** — never floats;
+parse them as `decimal.Decimal` in scripts.
+
+### 10.4 Copy / back up the DB
+
+WAL journals mean a single-file copy can miss committed writes. Either
+copy all three files together (`state.db`, `-wal`, `-shm`) or pause
+first for a perfectly clean snapshot:
+
+    .venv/bin/python scripts/supervisor.py pause
+    cp data/state.db* /backup/semifin-$(date +%F).db
+    .venv/bin/python scripts/supervisor.py resume
+
+Read-only queries do **not** need pausing.
+
+### 10.5 Copy-paste answer recipes
+
+All recipes are one-liners for the venv Python (no sqlite3 CLI needed)
+and read-only — safe to run while the loop writes.
+
+Newest per-kind brief, readable:
+
+```bash
+.venv/bin/python - << 'EOF'
+import sqlite3
+c = sqlite3.connect("file:data/state.db?mode=ro", uri=True)
+for ts, js in c.execute("SELECT ts, json FROM briefs WHERE kind='news' ORDER BY id DESC LIMIT 1"):
+    print(ts, js)
+EOF
+```
+
+Newest market brief per watchlist symbol:
+
+```bash
+.venv/bin/python - << 'EOF'
+import sqlite3
+c = sqlite3.connect("file:data/state.db?mode=ro", uri=True)
+rows = c.execute("""
+    SELECT json_extract(json,'$.symbol'), ts,
+           json_extract(json,'$.direction'), json_extract(json,'$.bias'),
+           json_extract(json,'$.confidence')
+    FROM briefs WHERE kind='market'
+    GROUP BY json_extract(json,'$.symbol') HAVING ts = max(ts)""")
+print(*(f"{s}  {ts}  dir={d} bias={b} conf={cf}" for s, ts, d, b, cf in rows), sep="\n")
+EOF
+```
+
+Is the loop alive / when did agents last run (same DB):
+
+```bash
+.venv/bin/python - << 'EOF'
+import sqlite3
+c = sqlite3.connect("file:data/state.db?mode=ro", uri=True)
+print(*c.execute("SELECT agent, ts, status FROM heartbeats ORDER BY id DESC LIMIT 8"), sep="\n")
+EOF
+```
+
+Budget this hour — **the counter keys are UTC hours**, not local: at
+17:xx local (winter, UTC+1) read `…2026122516`. A quick computed key
+avoids the off-by-one:
+
+```bash
+.venv/bin/python - << 'EOF'
+import sqlite3, datetime
+key = datetime.datetime.now(datetime.timezone.utc).strftime("budget_llm_calls_%Y%m%d%H")
+c = sqlite3.connect("file:data/state.db?mode=ro", uri=True)
+used = c.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
+print(key, "used =", used[0] if used else 0)
+EOF
+```
+
+Errors and failures of the last day:
+
+```bash
+.venv/bin/python - << 'EOF'
+import sqlite3
+c = sqlite3.connect("file:data/state.db?mode=ro", uri=True)
+print(*c.execute("SELECT ts, agent, substr(reason,1,100) FROM dead_letter"
+                 " WHERE ts >= datetime('now','-1 day') ORDER BY id DESC"), sep="\n")
+EOF
+```
+
+Briefs produced today per kind:
+
+```bash
+.venv/bin/python - << 'EOF'
+import sqlite3
+c = sqlite3.connect("file:data/state.db?mode=ro", uri=True)
+print(*c.execute("SELECT kind, count(*) FROM briefs WHERE ts >= date('now') GROUP BY kind"), sep="\n")
+EOF
+```
+
+For deeper time-series recipes (bias over 24 h, confidence trends,
+brief-vs-dead-letter joins) see **§9** and `docs/pull-howto.md`.
+
+### 10.6 What to reach for — a decision table
+
+| You want… | Reach for |
+|---|---|
+| Live quote / FX right now | `scripts/agent.py "quote for X"` — network fetch, no DB |
+| Stored agent verdicts & their history | §10.5 recipes / §9 (briefs table) |
+| Proposal text & reasoning | `scripts/propose.py list\|show` or `results/proposals/*.md` |
+| "Is the system running?" | runbook §7 liveness one-liner (process, not DB) |
+| Pause state, budget, timers at a glance | `scripts/supervisor.py status` |
+| Full snapshot to take away | §10.4 copy (db + -wal + -shm) |

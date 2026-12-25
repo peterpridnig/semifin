@@ -23,16 +23,23 @@ the running supervisor's state, the user alone executes trades.
 
 Database: `~/ai/semifin/data/state.db` (SQLite, **WAL** journal — set by
 `src.db.open()`; `journal_mode=WAL` is a persistent property of the file).
-Always open read-only via the URI syntax:
+Always open read-only via the URI syntax. Note: as of 2026-12-25 there is
+**no `sqlite3` CLI binary on this machine** — use the venv Python form
+(which the runnable tests below already do); install `apt install sqlite3`
+only if you prefer the CLI:
 
 ```bash
-sqlite3 "file:$HOME/ai/semifin/data/state.db?mode=ro" "SELECT 1;"
+.venv/bin/python -c "
+import sqlite3
+c = sqlite3.connect('file:' + __import__('os').path.expanduser('~/ai/semifin/data/state.db') + '?mode=ro', uri=True)
+print(c.execute('SELECT 1').fetchone())"
 ```
 
 - `?mode=ro`: SQLite refuses writes at the connection level — the
   `INSERT`/`UPDATE`/`DELETE` boundary below is enforced by the client
-  itself. Every ```` ```sqlite recipe ```` below can be pasted as the second
-  argument to this command.
+  itself. The ```` ```sqlite recipe ```` fences below are declarative:
+  run the same SQL through the Python one-liner above (or paste into a
+  `sqlite3` CLI if you install one — but the tested path is Python).
 - WAL means **readers never block the supervisor** (single-writer runtime,
   §5.3): the writer keeps `state.db-wal`/`state.db-shm` next to the DB;
   read-only connections read committed frames through them. Never copy
