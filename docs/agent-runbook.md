@@ -281,3 +281,54 @@ prompt (or `--loop`) is waiting; no separate liveness concept applies.
 - **First-run caveat**: supervisor budget resets to `used=0/40` each hour; market/news/sector agents hit the network (yfinance + news feeds) on their first cycles; `agent.py` hits local ollama.
 - **Push to HAL is off by default**: briefs/proposals remain pull-only until you set `push_enabled: yes` (cfg `PUSH` or kv key). Fire discipline never depends on this flag.
 - **roster changes** (edit `config/watchlist.yaml`) are picked up at the next wave boundary; additions trigger a warmup ingest (network), removals retire the symbol cleanly.
+
+## 9. Questions over DB-stored agent output (briefs database)
+
+The market/news/sector agents persist every validated brief in the
+``briefs`` table (kind: market | news | sector), plus ``proposals``,
+``dead_letter``, ``candidates`` and ``heartbeats``. Question recipes:
+
+### Market (kind = 'market')
+- "Show the newest market brief for IFX.DE" — direction, bias,
+  confidence, levels, flags (newest row whose payload symbol matches).
+- "What was the bias for INTC over the last 24 hours?" — walk newest-first
+  `brief_list(conn, 'market')`, filter by payload symbol, plot bias over ts.
+- "Which watchlist name has the highest confidence right now?" — compare
+  newest payload per symbol.
+- "Did any symbol change regime (normal → crisis) today?" — diff consecutive
+  payloads' regime per symbol.
+- "How often are market waves actually running?" — count distinct row ts
+  per ~30-min window; compare to the 1800s cadence.
+
+### News (kind = 'news')
+- "Read the latest news brief" — headline, direction, confidence, sources.
+- "Was there a drought brief today?" — headline "No cross-symbol news
+  signal" / sources: [] marks a quiet cycle (§drought brief).
+- "Which symbols appeared in affected_symbols this week?"
+- "How confident was the news agent this week?" — confidence over time.
+
+### Sector (kind = 'sector')
+- "What is the current sector view?" — sector, regime, bias, fx_impact.
+- "Show the correlation flags the sector agent recorded."
+- "How does the sector bias line up with the per-name market biases?"
+  — overlay newest sector bias vs the per-symbol market briefs.
+
+### Health / diagnostics (same DB)
+- "Show recent dead-letters and their reasons" — ``dead_letter`` newest 20.
+- "Which agents produced briefs vs which dead-lettered?" — join heartbeats.
+- "Show candidate screen results" — ``candidates`` newest rows (scout).
+- "What proposals were generated today?" — ``proposals`` (symbol, action,
+  entry/stop/targets).
+- "Ladder usage this hour" — kv ``llm_calls_used_<YYYYMMDDTH>``.
+
+### How to query (another agent or shell)
+Python: `from src.db import brief_list_rows; ...` (read-only opener
+`open(path, check_same_thread=False)` or SQLite `mode=ro` URI).
+CLI one-liner (safe: ro-URI):
+
+    sqlite3 "file:data/state.db?mode=ro" \
+      "SELECT ts, substr(json,1,120) FROM briefs WHERE kind='market' ORDER BY id DESC LIMIT 5"
+
+The chat CLI (scripts/agent.py) does NOT read the briefs table — its
+tools are quote/news/depot only; run these recipes directly or via a
+read-only DB helper.
