@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import math
+import socket
 import sys
 import time
 from collections.abc import Callable
@@ -241,6 +242,11 @@ def guard_symbol(
     return str(normalized)
 
 
+#: Hard ceiling for any single yfinance network read (§S04): a hung TLS
+#: socket must become a failed tool call, not a frozen supervisor.
+_YF_SOCKET_TIMEOUT_S = 30
+
+
 def _timed(tool: str, args: dict[str, Any], fn: Callable[[], Any]) -> Any:
     """Run ``fn`` under the audit wrapper — one JSONL line, pass or fail."""
     logger = ToolCallLogger(LOG_PATH, _CLOCK)
@@ -256,11 +262,21 @@ def _timed(tool: str, args: dict[str, Any], fn: Callable[[], Any]) -> Any:
 
 
 def _yf_module() -> Any:
-    """Return the yfinance module (stubbed into sys.modules by tests)."""
-    if "yfinance" in sys.modules:
-        return sys.modules["yfinance"]
-    import yfinance as yf
+    """Return the yfinance module (stubbed into sys.modules by tests).
 
+    Sets a process-wide socket default timeout first: yfinance reads can
+    otherwise idle forever on a dead connection (observed as CLOSE-WAIT
+    to Yahoo with 0% CPU, freezing the whole supervisor tick). The
+    timeout makes any such read fail fast and land in the cycle's
+    error/dead-letter path instead.
+    """
+    if "yfinance" in sys.modules:
+        yf = sys.modules["yfinance"]
+    else:
+        import yfinance as yf
+
+    if socket.getdefaulttimeout() is None:
+        socket.setdefaulttimeout(_YF_SOCKET_TIMEOUT_S)
     return yf
 
 
