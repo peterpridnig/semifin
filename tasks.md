@@ -145,3 +145,17 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   Open items: S15 backtester (optional M5), cosmetic black debt
   (src/budget.py, src/risk.py), optional `read_brief` chat-CLI tool, MXL
   candle backfill (0 rows in data/candles).
+- 2026-12-25 22:00 — **DEPOT MIRROR MARKS (digest A+B, `4d65d28`)**: the
+  supervisor's proposal cycle now writes `depot_snapshot` (`mirror=True`)
+  enriched with offline candle marks — `value_<SYM>`, `mark_ts_<SYM>`,
+  `cash_in_base` + `total_equity` (cent-rounded; withheld, never
+  approximated, when any leg lacks an offline price/fx rate, §11). FX
+  inversion convention documented: stored `EURUSD=X` close is USD per EUR
+  ⇒ quote→base rate = 1/close. Mark keys avoid the qty_/avg_/src_/cash_
+  prefixes risk.py aggregates into the KS reference. Deployed to mini
+  (opeter, tmux `semifin` restarted); live mirror shows
+  `total_equity 9286.77` (cash 1500 + IFX 2461 + INTC 5325 @ 57.07).
+  `EURUSD=X`+`EURCHF=X` 1d candle stores backfilled on mini (260 bars
+  each) so the USD/CHF legs price offline. Digest recipe 9 now reports
+  money + stock without a network hit; ask HAL for a full digest rebuild
+  once to re-render the Depot section.
