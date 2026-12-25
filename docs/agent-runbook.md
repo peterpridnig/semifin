@@ -236,15 +236,27 @@ The agent answers with grounded tool data, exact decimal money, and ends with
 
 ## 7. Is it actually running? (liveness check)
 
-`status` is DB introspection and cannot prove the loop process is alive —
-a stopped supervisor leaves its last timer stamps frozen. Three checks, in order:
+One-liner — print `RUNNING` / `NOT RUNNING` explicitly:
 
 ```bash
-pgrep -af "supervisor.py run"      # (1) process exists?
-tmux ls | grep semifin             # (2) and it is the tmux-managed session?
+tmux has-session -t semifin 2>/dev/null \
+  && pgrep -f "supervisor.py run" >/dev/null \
+  && echo "RUNNING" || echo "NOT RUNNING"
 ```
 
-(3) **Delta-test** — if (1)/(2) pass but the loop may be hung (e.g. stuck
+Exit code carries the same verdict for scripts/agents: `0` = running, `1` = not running.
+
+Why this and not just `status`:
+
+`status` is DB introspection and cannot prove the loop process is alive —
+a stopped supervisor leaves its last timer stamps frozen. The one-liner
+checks **(1)** the tmux session exists (the documented way the loop is
+hosted) and **(2)** the actual `supervisor.py run` process (guarding the
+edge case of an intact tmux pane whose loop already crashed — a
+session can outlive its process). Use `pgrep -af "supervisor.py run"`
+instead of the silent check to see the PID.
+
+**Delta-test** — if both pass but the loop may be hung (e.g. stuck
 transport), call `supervisor.py status` twice a few minutes apart: a live
 loop's `last=` stamps or heartbeats must advance; a hung one stays frozen.
 
