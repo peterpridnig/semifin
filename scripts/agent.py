@@ -167,6 +167,7 @@ def make_ollama_transport(
                 {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
             ],
             format="json",
+            think=False,  # thinking models put JSON in thinking, TOOL_CALL in reply
         )
         return {"reply": response["message"]["content"]}
 
