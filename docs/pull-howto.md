@@ -258,6 +258,206 @@ LIMIT 10;
 Schema-rejected LLM outputs (§10) — useful to see *why* an agent produced
 nothing; never feed these back as briefs/proposals.
 
+## Digest runlist — "what has been happening lately?" (twice daily)
+
+Ordered sequence for a pulling assistant (e.g. HAL) that composes a
+**once/twice-daily brief for the user** from DB facts only: how the
+watchlist is moving, what the news said, the sector view, whether
+proposals appeared, and whether the system is healthy. Run each
+```` ```sqlite recipe ```` block through the opening `mode=ro` idiom (via
+SSH on the deployment checkout, §5.3); steps 1–10 keep the report
+reproducible.
+
+| Order | Read | Statement |
+|---|---|---|
+| 1 | Is the loop process alive | runbook §7 one-liner (shell, not DB) |
+| 2 | Mode + LLM budget this hour | digest 18 |
+| 3 | Market panel per symbol | digest 12 |
+| 4 | Bias drift, last 24 h | digest 13 |
+| 5 | Latest news incl. drought | digest 14 |
+| 6 | Sector view | digest 15 |
+| 7 | Proposals | recipe 5 (counts), recipe 6 (open in detail) |
+| 8 | Depot / scout candidates (optional, daily) | recipes 9, 10 |
+| 9 | Agent freshness per agent | digest 16 |
+| 10 | Production counts + failures | digest 17, recipe 11 (detail) |
+
+Reading rules (all from live system semantics §4/§8):
+
+- All timestamps are **UTC** (ISO strings; the budget hour key is UTC
+  too, runbook §10.5). `age_min` columns help judge freshness — the §4.4
+  gates are market 45 / news 90 / sector 180 min (recipe 3).
+- Heartbeat agents: `MARK-<SYMBOL>`, `NEWS`, `SECTOR`, `SCOUT`,
+  `PROPOSAL`. `status='skipped'` means the budget ladder throttled the
+  agent (normal under `weekly15`), never an error; only `error` or a
+  stale, frozen ts needs investigation.
+- A news row with `class='drought'` is the §4.2 drought brief (no
+  usable signal, empty sources) — report "quiet news" as *valid* state.
+- `dead_letter` counts in digest 17 cover the trailing 24 h window —
+  historical pre-fix rows drop out as time passes.
+- Proposals are proposals (§5.3 boundaries): report them as proposals,
+  never as trades. Not financial advice; the user alone executes.
+
+### Digest 12 — market panel (newest brief per symbol)
+
+```sqlite recipe
+SELECT json_extract(json, '$.symbol') AS symbol, ts,
+       CAST(1440 * (julianday('now') - julianday(ts)) AS INTEGER) AS age_min,
+       json_extract(json, '$.regime') AS regime,
+       json_extract(json, '$.direction') AS direction,
+       json_extract(json, '$.bias') AS bias,
+       json_extract(json, '$.confidence') AS confidence
+FROM briefs
+WHERE id = (SELECT b2.id FROM briefs AS b2
+             WHERE b2.kind = 'market'
+               AND json_extract(b2.json, '$.symbol')
+                 = json_extract(briefs.json, '$.symbol')
+             ORDER BY b2.ts DESC, b2.id DESC LIMIT 1)
+ORDER BY symbol;
+```
+
+One row per symbol that ever carries a market brief (the current
+watchlist in practice; a retired symbol simply reports a large
+`age_min`). `bias`/`confidence` are verbatim decimal-strings, −1..1 (§11)
+— print them as stored.
+
+### Digest 13 — bias drift over the last 24 h
+
+```sqlite recipe
+WITH win AS (
+    SELECT json_extract(json, '$.symbol') AS symbol, ts,
+           json_extract(json, '$.bias') AS bias
+      FROM briefs
+     WHERE kind = 'market'
+       AND julianday(ts) >= julianday('now', '-1 day')
+),
+first_24h AS (
+    SELECT symbol, ts, bias FROM win AS w
+     WHERE w.ts = (SELECT MIN(x.ts) FROM win AS x
+                    WHERE x.symbol = w.symbol)
+),
+last_24h AS (
+    SELECT symbol, ts, bias,
+           (SELECT COUNT(*) FROM win AS x WHERE x.symbol = w.symbol)
+               AS briefs_24h
+      FROM win AS w
+     WHERE w.ts = (SELECT MAX(x.ts) FROM win AS x
+                    WHERE x.symbol = w.symbol)
+)
+SELECT f.symbol, l.briefs_24h, f.ts AS first_ts, f.bias AS first_bias,
+       l.ts AS last_ts, l.bias AS last_bias,
+       CASE WHEN CAST(f.bias AS REAL) = CAST(l.bias AS REAL) THEN 'flat'
+            ELSE 'moved: ' || f.bias || ' -> ' || l.bias END AS drift
+FROM first_24h AS f
+JOIN last_24h AS l USING (symbol)
+ORDER BY f.symbol;
+```
+
+One row per symbol with ≥1 brief inside the window; `drift='flat'`
+compares the stored strings **numerically** (`0.40` = `0.4`) while
+displaying them verbatim — the numeric cast never reaches the report.
+
+### Digest 14 — news panel (newest 3, drought flagged)
+
+```sqlite recipe
+SELECT ts, json_extract(json, '$.headline') AS headline,
+       json_extract(json, '$.affected_symbols') AS affected,
+       json_extract(json, '$.direction') AS direction,
+       json_extract(json, '$.confidence') AS confidence,
+       json_array_length(json_extract(json, '$.sources')) AS n_sources,
+       CASE WHEN json_array_length(json_extract(json, '$.sources')) = 0
+             AND json_array_length(json_extract(json, '$.affected_symbols')) = 0
+            THEN 'drought' ELSE 'signal' END AS class
+FROM briefs
+WHERE kind = 'news'
+ORDER BY ts DESC, id DESC
+LIMIT 3;
+```
+
+Newest first. `class='drought'` ⇒ quiet news (valid §4.2 state).
+`direction`/`confidence` may be `NULL` on legacy payloads — print n/a.
+
+### Digest 15 — sector view (newest brief)
+
+```sqlite recipe
+SELECT ts,
+       COALESCE(json_extract(json, '$.sector'),
+                json_extract(json, '$.theme')) AS scope,
+       COALESCE(json_extract(json, '$.direction'),
+                json_extract(json, '$.stance')) AS stance,
+       json_extract(json, '$.regime') AS regime,
+       json_extract(json, '$.bias') AS bias,
+       json_extract(json, '$.confidence') AS confidence,
+       json_extract(json, '$.fx_impact') AS fx_impact,
+       json_extract(json, '$.correlation_flags') AS correlation_flags
+FROM briefs
+WHERE id = (SELECT b2.id FROM briefs AS b2
+             WHERE b2.kind = 'sector'
+             ORDER BY b2.ts DESC, b2.id DESC LIMIT 1);
+```
+
+Scope/stance fall back to the legacy `theme`/`stance` fields so the
+shape holds across payload generations; `regime`/`bias`/`fx_impact`/
+`correlation_flags` are live-schema extras (NULL on legacy rows).
+
+### Digest 16 — agent freshness (newest heartbeat per agent)
+
+```sqlite recipe
+SELECT agent, ts, status, detail,
+       CAST(1440 * (julianday('now') - julianday(ts)) AS INTEGER) AS age_min
+FROM heartbeats
+WHERE id = (SELECT h2.id FROM heartbeats AS h2
+             WHERE h2.agent = heartbeats.agent
+             ORDER BY h2.ts DESC, h2.id DESC LIMIT 1)
+ORDER BY agent;
+```
+
+One row per agent — the per-agent health line of the brief: `ok` fresh,
+`skipped` = throttled (fine), `error` or a large `age_min` against the
+agent's cadence (§4.4) needs a look. Recipe 7 is the no-age twin of this.
+
+### Digest 17 — production counts over the last 24 h
+
+```sqlite recipe
+SELECT 'briefs:' || kind AS produced, COUNT(*) AS n
+FROM briefs
+WHERE julianday(ts) >= julianday('now', '-1 day')
+GROUP BY kind
+UNION ALL
+SELECT 'dead_letter', COUNT(*)
+FROM dead_letter
+WHERE julianday(ts) >= julianday('now', '-1 day')
+ORDER BY produced;
+```
+
+Two-labelled activity meter: how many briefs each kind wrote and how
+many payloads failed in the trailing day. Historical dead-letters
+(e.g. the pre-2026-12-25 socket-fix batch) age out of this window
+automatically; recipe 11 shows the detailed rows.
+
+### Digest 18 — mode flags + LLM budget used this hour
+
+```sqlite recipe
+SELECT (SELECT value FROM kv WHERE key = 'budget_preset') AS budget_preset,
+       (SELECT value FROM kv WHERE key = 'max_llm_calls_per_hour')
+           AS max_llm_calls_per_hour,
+       COALESCE((SELECT value FROM kv WHERE key = 'paused'), '0') AS paused,
+       COALESCE((SELECT value FROM kv WHERE key = 'depot_killswitch_until'),
+                '') AS depot_killswitch_until,
+       COALESCE((SELECT value FROM kv WHERE key = 'llm_calls_used_'
+                   || strftime('%Y%m%dT%H', 'now')),
+                (SELECT value FROM kv WHERE key = 'budget_llm_calls_'
+                   || strftime('%Y%m%d%H', 'now')), '0')
+           AS llm_calls_used_this_hour,
+       (SELECT value FROM kv WHERE key = 'scout_last_run') AS scout_last_run;
+```
+
+Single row. Resolves both counter-key families of the live system
+(`llm_calls_used_<YYYYMMDDTHH>` per-hop counters, src/budget.py; fallback
+legacy `budget_llm_calls_<YYYYMMDDHH>` cycle gate, src/supervisor.py) and
+reports the consumed calls this hour (UTC). Absent `paused` = not
+paused; empty `depot_killswitch_until` = killswitch off (recipe 8 shows
+the flag set individually).
+
 ## Filesystem pulls (no SQL)
 
 ```bash

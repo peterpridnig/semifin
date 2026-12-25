@@ -372,6 +372,131 @@ def test_recipe_11_dead_letter_recent(fixture_db: Path) -> None:
     conn.close()
 
 
+# --- digest runlist blocks (appended section, S12c digest runlist) ---------
+
+
+def test_recipe_12_digest_market_panel(fixture_db: Path) -> None:
+    sql = _recipe_blocks(HOWTO.read_text(encoding="utf-8"))[11]
+    conn = _open_ro(fixture_db)
+    rows = conn.execute(sql).fetchall()
+    conn.close()
+    assert [r[0] for r in rows] == ["IFX.DE", "MXL"]  # one row per symbol
+    for _symbol, _ts, age_min, regime, direction, bias, confidence in rows:
+        assert direction == "up"
+        assert bias == "long"  # verbatim decimal-string, §11
+        assert confidence == "0.60"
+        assert regime == "range"
+        assert age_min >= 10  # seeded 10/70 min ago; only grows
+
+
+def test_recipe_13_digest_bias_drift_24h(fixture_db: Path) -> None:
+    sql = _recipe_blocks(HOWTO.read_text(encoding="utf-8"))[12]
+    conn = _open_ro(fixture_db)
+    rows = conn.execute(sql).fetchall()
+    conn.close()
+    assert {r[0] for r in rows} == {"IFX.DE", "MXL"}
+    for _symbol, briefs_24h, _first_ts, first_bias, _last_ts, last_bias, drift in rows:
+        assert briefs_24h == 1  # one brief per symbol seeded in the window
+        assert first_bias == last_bias == "long"
+        assert drift == "flat"  # 0.40 == 0.4 numerically, shown verbatim
+
+
+def test_recipe_14_digest_news_panel(fixture_db: Path) -> None:
+    sql = _recipe_blocks(HOWTO.read_text(encoding="utf-8"))[13]
+    conn = _open_ro(fixture_db)
+    rows = conn.execute(sql).fetchall()
+    conn.close()
+    assert len(rows) == 1
+    _ts, headline, affected, direction, confidence, n_sources, cls = rows[0]
+    assert headline.startswith("Sector: SOX")
+    assert affected == '["IFX.DE","MXL"]'  # printed as stored JSON array text
+    assert direction is None and confidence is None  # legacy payload → n/a
+    assert n_sources == 1
+    assert cls == "signal"  # drought only when sources AND symbols are empty
+
+
+def test_recipe_15_digest_sector_view(fixture_db: Path) -> None:
+    sql = _recipe_blocks(HOWTO.read_text(encoding="utf-8"))[14]
+    conn = _open_ro(fixture_db)
+    rows = conn.execute(sql).fetchall()
+    conn.close()
+    assert len(rows) == 1
+    row = dict(
+        zip(
+            (
+                "ts",
+                "scope",
+                "stance",
+                "regime",
+                "bias",
+                "confidence",
+                "fx_impact",
+                "correlation_flags",
+            ),
+            rows[0],
+            strict=True,
+        )
+    )
+    assert row["scope"] == "Capex cycle"  # COALESCE legacy `$theme`
+    assert row["stance"] == "constructive"  # COALESCE legacy `$stance`
+    assert row["confidence"] == "0.55"
+    assert row["regime"] is None  # live-schema extras NULL on legacy rows
+    assert row["fx_impact"] is None
+    assert row["correlation_flags"] is None
+
+
+def test_recipe_16_digest_agent_freshness(fixture_db: Path) -> None:
+    sql = _recipe_blocks(HOWTO.read_text(encoding="utf-8"))[15]
+    conn = _open_ro(fixture_db)
+    rows = conn.execute(sql).fetchall()
+    conn.close()
+    assert {r[0] for r in rows} == {"market-IFX.DE", "news"}
+    assert all(r[2] == "ok" for r in rows)
+    for _agent, _ts, _status, _detail, age_min in rows:
+        assert 0 <= age_min <= 15  # seeded at NOW; fresh, not frozen
+
+
+def test_recipe_17_digest_activity_last_24h(fixture_db: Path) -> None:
+    sql = _recipe_blocks(HOWTO.read_text(encoding="utf-8"))[16]
+    conn = _open_ro(fixture_db)
+    rows = conn.execute(sql).fetchall()
+    conn.close()
+    assert dict(rows) == {
+        "briefs:market": 2,
+        "briefs:news": 1,
+        "briefs:sector": 1,
+        "dead_letter": 0,
+    }
+
+
+def test_recipe_18_digest_mode_budget_panel(fixture_db: Path) -> None:
+    sql = _recipe_blocks(HOWTO.read_text(encoding="utf-8"))[17]
+    conn = _open_ro(fixture_db)
+    rows = conn.execute(sql).fetchall()
+    conn.close()
+    assert len(rows) == 1
+    row = dict(
+        zip(
+            (
+                "budget_preset",
+                "max_llm_calls_per_hour",
+                "paused",
+                "depot_killswitch_until",
+                "llm_calls_used_this_hour",
+                "scout_last_run",
+            ),
+            rows[0],
+            strict=True,
+        )
+    )
+    assert row["budget_preset"] == "balanced"
+    assert row["max_llm_calls_per_hour"] == "40"
+    assert row["paused"] == "0"  # COALESCE: absent key = not paused
+    assert row["depot_killswitch_until"] == ""  # empty = killswitch off
+    assert row["llm_calls_used_this_hour"] == "0"  # neither key family set
+    assert row["scout_last_run"] is None
+
+
 def test_every_recipe_runs_read_only(fixture_db: Path) -> None:
     """The connection genuinely refuses writes (the doc's mode=ro claim)."""
     conn = _open_ro(fixture_db)
@@ -383,4 +508,4 @@ def test_every_recipe_runs_read_only(fixture_db: Path) -> None:
 
 def test_every_recipe_block_is_indexed_in_order() -> None:
     blocks = _recipe_blocks(HOWTO.read_text(encoding="utf-8"))
-    assert len(blocks) == 11  # one per numbered copy-paste recipe section
+    assert len(blocks) == 18  # 11 per-recipe sections + 7 digest runlist blocks
