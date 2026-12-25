@@ -746,8 +746,10 @@ rejects negative quantities, unknown symbols not in the watchlist, and
 duplicate `symbol` entries; everything in `decimal`, never `float` (§11).
 The merged `DepotState` is in-memory for the proposal pass only — the DB
 stays a non-writer for depot data (only the user writes `holdings`; the
-loader may mirror the computed snapshot into a read-only
-`data/state.db `depot_snapshot`` table for the §5.3 pull HOWTO).
+supervisor's proposal cycle mirrors the computed snapshot into a read-only
+`data/state.db `depot_snapshot`` table for the §5.3 pull HOWTO, enriched
+with offline candle marks — `value_*` per position and, when every leg
+prices offline, `cash_in_base` + `total_equity`; §7.2).
 
 Freshness gate: when `as_of` is older than **7 days**, depot-aware sizing
 is disabled and the builder falls back to **`capital_pct` sizing** — a
@@ -904,7 +906,7 @@ Notes:
 | `data/state.db` `heartbeats`, `kv` | per-agent health, mode/pause/budget | supervisor |
 | `data/state.db` `dead_letter` | schema-rejected LLM outputs (incl. injection strings) | base agent |
 | `data/state.db` `holdings` | (S08c) user-recorded broker trades (trade journal for depot recompute) | user |
-| `data/state.db` `depot_snapshot` | read-only computed mirror of `DepotState` (§7.2) for §5.3 pulls | depot loader (computed) |
+| `data/state.db` `depot_snapshot` | read-only computed mirror of `DepotState` (§7.2) for §5.3 pulls | supervisor's proposal cycle (computed, offline candle marks) |
 | `data/state.db` `candidates` | Scout candidate rows + status (`new/user-rejected/watchlist-added/re-examine`) | scout / user |
 | `data/candles/` | per-symbol SQLite OHLCV (1h/1d), idempotent upsert by timestamp | market analyst run |
 | `results/briefs/` | latest rendered brief texts per agent; HOLD-only cycle notes | supervisor / builder |

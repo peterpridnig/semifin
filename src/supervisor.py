@@ -693,8 +693,19 @@ class Supervisor:
         concurrently with it.
         """
         propose = self.propose
+        # §7.2 mirror marks: the cycle's depot load ALSO mirrors the merged
+        # state (previously supervisor-internal only) and enriches it with
+        # offline candle marks (value_/total_equity) for the §5.3 digest.
+        # FX pairs come from the watchlist config (held ccy → pair, may be
+        # absent); missing offline data just omits mark keys (§11).
+        fx = self.cfg.fx
         try:
-            depot = propose.load_depot_state(self.conn, mirror=False)
+            depot = propose.load_depot_state(
+                self.conn,
+                mirror=True,
+                marks_dir=self.repo_root / "data" / "candles",
+                fx_pairs=dict(fx.pairs) if fx is not None else None,
+            )
         except (OSError, ValueError, TypeError):
             depot = propose.empty_depot_state()  # documented §12 fallback
         risk_cfg = propose.load_risk_config()

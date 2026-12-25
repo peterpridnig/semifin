@@ -77,7 +77,7 @@ conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
 | `kv` | `key, value` | runtime flags/counters: `budget_preset`, `max_llm_calls_per_hour` (L7 rate cap), `depot_killswitch_until` (§8.2 KS pause), `scout_last_run` (24 h scout gap, §4.5), `schema_version`. |
 | `dead_letter` | `id, ts, agent, reason, json` | schema-rejected LLM outputs — **do not treat as valid data** (§10). |
 | `holdings` | `id, ts, symbol, side (CHECK BUY\|SELL), qty, price, fee, currency, note` | manual ledger entries the mirror is computed from (§7.2). |
-| `depot_snapshot` | `key, value, computed_at` | computed DepotState mirror for context pulls (§7.2); money values as decimal-strings, refreshed by the depot loader. |
+| `depot_snapshot` | `key, value, computed_at` | computed DepotState mirror for context pulls (§7.2); money values as decimal-strings, refreshed by the supervisor's proposal cycle each run — with `value_<SYMBOL>`/`mark_ts_<SYMBOL>` marks from `data/candles/` and, when every leg prices offline, `cash_in_base` + `total_equity`. |
 
 Filesystem (not the DB): candles under `data/candles/`, rendered briefs
 under `results/briefs/`, rendered proposals under `results/proposals/`
@@ -231,7 +231,22 @@ ORDER BY key;
 ```
 
 Money values are decimal-strings (§11) — never re-format them as floats in
-reports. `computed_at` is the mirror refresh stamp.
+reports. `computed_at` is the mirror refresh stamp (the supervisor's
+proposal cycle refreshes the mirror on every run).
+
+Key families in the mirror:
+
+- Facts — `as_of`, `currency`, `stale`, `symbol_count`,
+  `ledger_newer_rows`, `cash_<CCY>`, `qty_<SYMBOL>`, `avg_<SYMBOL>`,
+  `src_<SYMBOL>`.
+- Price marks (§7.2, best effort) — `value_<SYMBOL>` (qty × last offline
+  candle close, converted to the base currency via the `fx:` pairs in
+  `config/watchlist.yaml`), `mark_ts_<SYMBOL>` (ts of that candle), and
+  when EVERY position and non-zero foreign cash prices offline:
+  `cash_in_base` + `total_equity` (cash + Σ stock values). A missing
+  candle store just omits that symbol's marks — totals are withheld
+  rather than approximated (§11); the digest reports money + stock only
+  when `total_equity` is present.
 
 ### 10. Open scout candidates (§4.5)
 

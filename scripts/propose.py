@@ -26,8 +26,11 @@ HOLD/WATCH symbols (or none) writes one ``CYCLE …`` line to
 
 Depot: :func:`src.depot.load_depot_state(conn, mirror=False)` — the mirror
 is a supervisor-thread DB write this CLI must not make (§5.3 single-writer
-runtime plan); a missing ``config/depot.yaml`` (FileNotFoundError) falls
-back to :func:`src.decision.empty_depot_state` (schema-valid, stale) so
+runtime plan); the SUPERVISOR's proposal cycle passes ``mirror=True`` plus
+the offline ``data/candles`` marks directory, so the mirrored snapshot
+also carries ``value_*``/``total_equity`` marks for the §5.3 digest. A
+missing ``config/depot.yaml`` (FileNotFoundError) falls back to
+:func:`src.decision.empty_depot_state` (schema-valid, stale) so
 tests and HOLD cycles work without a depot (documented §12 fallback).
 
 S13 tracking subcommands (§12 Stage D; every lifecycle value the code

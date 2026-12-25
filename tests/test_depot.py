@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from src import depot
+from src import candles, depot
 from src.db import open as open_db
 from src.depot import (
     build_depot_state,
@@ -31,9 +31,7 @@ def conn() -> sqlite3.Connection:
     c.close()
 
 
-def _holding(
-    ts: str, symbol: str, side: str, qty: str, price: str
-) -> dict[str, str]:
+def _holding(ts: str, symbol: str, side: str, qty: str, price: str) -> dict[str, str]:
     return {
         "ts": ts,
         "symbol": symbol,
@@ -134,9 +132,7 @@ def test_as_of_older_of_yaml_and_ledger(conn: sqlite3.Connection) -> None:
 
 def test_reject_negative_qty() -> None:
     with pytest.raises(Exception, match="qty"):
-        _yaml_cfg(
-            positions=[{"symbol": "IFX.DE", "qty": "-5", "avg_price": "41.20"}]
-        )
+        _yaml_cfg(positions=[{"symbol": "IFX.DE", "qty": "-5", "avg_price": "41.20"}])
 
 
 def test_reject_duplicate_symbol_entries() -> None:
@@ -153,9 +149,7 @@ def test_reject_float_money_everywhere() -> None:
     with pytest.raises((ValueError, TypeError)):
         _yaml_cfg(cash={"EUR": 1500.50})
     with pytest.raises((ValueError, TypeError)):
-        _yaml_cfg(
-            positions=[{"symbol": "IFX.DE", "qty": "50", "avg_price": 41.20}]
-        )
+        _yaml_cfg(positions=[{"symbol": "IFX.DE", "qty": "50", "avg_price": 41.20}])
 
 
 def test_reject_unknown_symbol_not_in_watchlist(tmp_path: Path) -> None:
@@ -196,14 +190,12 @@ def test_custom_freshness_days_respected() -> None:
 
 
 def test_snapshot_mirror_rows_written(conn: sqlite3.Connection) -> None:
-    before = conn.execute(
-        "SELECT COUNT(*) FROM holdings"
-    ).fetchone()[0]
+    before = conn.execute("SELECT COUNT(*) FROM holdings").fetchone()[0]
     state = load_depot_state(conn, now=NOW)
     assert state.as_of == "2026-12-20"
-    assert before == conn.execute(
-        "SELECT COUNT(*) FROM holdings"
-    ).fetchone()[0]  # holdings untouched
+    assert (
+        before == conn.execute("SELECT COUNT(*) FROM holdings").fetchone()[0]
+    )  # holdings untouched
     snap = {
         str(r["key"]): str(r["value"])
         for r in conn.execute("SELECT key, value FROM depot_snapshot")
@@ -222,9 +214,7 @@ def test_snapshot_mirror_rows_written(conn: sqlite3.Connection) -> None:
 def test_mirror_snapshot_is_idempotent_replace(conn: sqlite3.Connection) -> None:
     state = load_depot_state(conn, now=NOW)
     mirror_snapshot(conn, state)
-    rows = conn.execute(
-        "SELECT COUNT(*) FROM depot_snapshot"
-    ).fetchone()[0]
+    rows = conn.execute("SELECT COUNT(*) FROM depot_snapshot").fetchone()[0]
     assert rows == 13  # 5 meta + 2 cash + 3·2 per-symbol — a clean replace
 
 
@@ -242,8 +232,180 @@ def test_yaml_dates_stay_strings_not_dates() -> None:
 
 def test_positions_preserved_via_roundtrip() -> None:
     pos = DepotPosition(
-        symbol="IFX.DE", qty=Decimal("50"), avg_price=Decimal("41.20"),
+        symbol="IFX.DE",
+        qty=Decimal("50"),
+        avg_price=Decimal("41.20"),
         source="yaml",
     )
     assert pos.qty == Decimal("50")
     assert DepotState.model_fields["stale"].default is False
+
+
+# --- opt-in price marks (§7.2): offline candle closes → value_/total_equity ---------------
+
+
+def _seed_candle(candles_dir: Path, symbol: str, ts: str, close: str) -> None:
+    store = candles.open_store(candles.candle_path(candles_dir, symbol))
+    try:
+        candles.upsert_bars(store, symbol, [(ts, close, close, close, close, 0)])
+    finally:
+        store.close()
+
+
+def _marks_state() -> DepotState:
+    return _state(_yaml_cfg(), [])
+
+
+def test_marks_absent_without_marks_dir(conn: sqlite3.Connection) -> None:
+    load_depot_state(conn, now=NOW)
+    keys = [str(r["key"]) for r in conn.execute("SELECT key FROM depot_snapshot")]
+    assert not any(k.startswith(("value_", "mark_ts_")) for k in keys)
+    assert "total_equity" not in keys  # 13 fact rows only
+
+
+def test_marks_value_and_mark_ts_written(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    candles_dir = tmp_path / "candles"
+    _seed_candle(candles_dir, "IFX.DE", "2026-12-22T17:30:00Z", "49.22")
+    _seed_candle(candles_dir, "INTC", "2026-12-22T21:00:00Z", "35.50")
+    _seed_candle(candles_dir, "EURUSD=X", "2026-12-22T21:00:00Z", "1.0678056479")
+    load_depot_state(conn, now=NOW, marks_dir=candles_dir, fx_pairs={"USD": "EURUSD=X"})
+    snap = {
+        str(r["key"]): str(r["value"])
+        for r in conn.execute("SELECT key, value FROM depot_snapshot")
+    }
+    assert Decimal(snap["value_IFX.DE"]) == Decimal("2461.00")  # 50 × 49.22, EUR
+    # 100 × 35.50 USD → EUR at stored close 1.0678 (USD per EUR ⇒ invert):
+    # 3550 / 1.0678 ≈ 3324.97 EUR, exact Decimal assert via division check
+    usd_value = Decimal(snap["value_INTC"])
+    assert usd_value == (
+        Decimal("100") * Decimal("35.50") / Decimal("1.0678056479")
+    ).quantize(Decimal("0.01"))
+    assert snap["mark_ts_IFX.DE"] == "2026-12-22T17:30:00Z"
+    assert snap["mark_ts_INTC"] == "2026-12-22T21:00:00Z"
+    assert "total_equity" in snap and "cash_in_base" in snap
+
+
+def test_marks_total_equity_sums_all_legs(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    candles_dir = tmp_path / "candles"
+    _seed_candle(candles_dir, "IFX.DE", "2026-12-22T17:30:00Z", "49.22")
+    _seed_candle(candles_dir, "INTC", "2026-12-22T21:00:00Z", "35.50")
+    _seed_candle(candles_dir, "EURUSD=X", "2026-12-22T21:00:00Z", "1.0678056479")
+    load_depot_state(conn, now=NOW, marks_dir=candles_dir, fx_pairs={"USD": "EURUSD=X"})
+    snap = {
+        str(r["key"]): str(r["value"])
+        for r in conn.execute("SELECT key, value FROM depot_snapshot")
+    }
+    expected_total = (
+        Decimal("1500.00")  # EUR cash (base)
+        + Decimal("2461.00")  # IFX.DE mark
+        + Decimal("100") * Decimal("35.50") / Decimal("1.0678056479")
+    )
+    assert Decimal(snap["total_equity"]) == expected_total.quantize(Decimal("0.01"))
+    assert Decimal(snap["cash_in_base"]) == Decimal("1500.00")
+
+
+def test_marks_skip_total_when_price_missing(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    candles_dir = tmp_path / "candles"
+    _seed_candle(candles_dir, "IFX.DE", "2026-12-22T17:30:00Z", "49.22")
+    # no INTC candle: INTC mark absent, total_equity withheld
+    load_depot_state(conn, now=NOW, marks_dir=candles_dir, fx_pairs={"USD": "EURUSD=X"})
+    snap = {
+        str(r["key"]): str(r["value"])
+        for r in conn.execute("SELECT key, value FROM depot_snapshot")
+    }
+    assert "value_IFX.DE" in snap
+    assert "value_INTC" not in snap
+    assert "total_equity" not in snap
+    assert "cash_in_base" not in snap
+
+
+def test_marks_skip_total_when_fx_missing(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    candles_dir = tmp_path / "candles"
+    _seed_candle(candles_dir, "IFX.DE", "2026-12-22T17:30:00Z", "49.22")
+    _seed_candle(candles_dir, "INTC", "2026-12-22T21:00:00Z", "35.50")
+    # no EURUSD=X candle: USD cash/position conversion unavailable ...
+    _yaml_cfg()  # shipped yaml has USD 0.00 — position needs the rate though
+    load_depot_state(conn, now=NOW, marks_dir=candles_dir, fx_pairs={"USD": "EURUSD=X"})
+    snap = {
+        str(r["key"]): str(r["value"])
+        for r in conn.execute("SELECT key, value FROM depot_snapshot")
+    }
+    assert "value_INTC" not in snap  # USD position unpriced without the pair
+    assert "total_equity" not in snap
+
+
+def test_marks_chf_via_inverted_pair(conn: sqlite3.Connection, tmp_path: Path) -> None:
+    # .SW suffix → CHF; EURCHF=X stored close is CHF per EUR ⇒ invert
+    cfg_raw = {
+        "as_of": "2026-12-20",
+        "currency": "EUR",
+        "cash": {"EUR": "1000.00"},
+        "positions": [{"symbol": "AMS.SW", "qty": "10", "avg_price": "170.00"}],
+    }
+    state = build_depot_state(
+        depot._DepotCfg.model_validate(cfg_raw), [], now=NOW  # type: ignore[arg-type]
+    )
+    candles_dir = tmp_path / "candles"
+    _seed_candle(candles_dir, "AMS.SW", "2026-12-22T17:30:00Z", "169.50")
+    _seed_candle(candles_dir, "EURCHF=X", "2026-12-22T21:00:00Z", "0.9244")
+    mirror_snapshot(conn, state, candles_dir, {"CHF": "EURCHF=X"})
+    snap = {
+        str(r["key"]): str(r["value"])
+        for r in conn.execute("SELECT key, value FROM depot_snapshot")
+    }
+    assert Decimal(snap["value_AMS.SW"]) == (
+        Decimal("10") * Decimal("169.50") / Decimal("0.9244")
+    ).quantize(Decimal("0.01"))
+
+
+def test_marks_zero_cash_leg_ne_no_rate(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    # Shipped yaml has USD 0.00 cash — with the rate present every leg
+    # prices and the total lands; a zero-amount cash leg is skipped, not
+    # a completeness gap.
+    candles_dir = tmp_path / "candles"
+    _seed_candle(candles_dir, "IFX.DE", "2026-12-22T17:30:00Z", "49.22")
+    _seed_candle(candles_dir, "INTC", "2026-12-22T21:00:00Z", "35.50")
+    _seed_candle(candles_dir, "EURUSD=X", "2026-12-22T21:00:00Z", "1.0678056479")
+    load_depot_state(conn, now=NOW, marks_dir=candles_dir, fx_pairs={"USD": "EURUSD=X"})
+    snap = {
+        str(r["key"]): str(r["value"])
+        for r in conn.execute("SELECT key, value FROM depot_snapshot")
+    }
+    assert "value_INTC" in snap
+    assert Decimal(snap["total_equity"]) == (
+        Decimal("1500.00")
+        + Decimal("2461.00")
+        + Decimal("100") * Decimal("35.50") / Decimal("1.0678056479")
+    ).quantize(Decimal("0.01"))
+
+
+def test_marks_absent_when_state_has_no_positions(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    cfg_raw = {
+        "as_of": "2026-12-20",
+        "currency": "EUR",
+        "cash": {"EUR": "100.00"},
+        "positions": [],
+    }
+    state = build_depot_state(
+        depot._DepotCfg.model_validate(cfg_raw), [], now=NOW  # type: ignore[arg-type]
+    )
+    candles_dir = tmp_path / "candles"
+    mirror_snapshot(conn, state, candles_dir, None)
+    snap = {
+        str(r["key"]): str(r["value"])
+        for r in conn.execute("SELECT key, value FROM depot_snapshot")
+    }
+    assert "total_equity" not in snap
+    assert snap["symbol_count"] == "0"
