@@ -127,6 +127,7 @@ def build(conn, cfg_path: str | None) -> Supervisor:  # pragma: no cover — liv
     from scripts.agent import make_ollama_transport
 
     tools_for = market_tools_for()
+    ollama = make_ollama_transport()
 
     def make_fleet(symbols: list[str]):
         return MarketFleet(
@@ -134,10 +135,25 @@ def build(conn, cfg_path: str | None) -> Supervisor:  # pragma: no cover — liv
             model=MODELS["market"],
             tier="B",
             tools_factory=tools_for,
-            llm_factory=lambda _sym: make_ollama_transport(),
+            llm_factory=lambda _sym: ollama,
             conn=conn,
             timeout_s=300.0,
         )
+
+    async def news_runner(cfg):
+        from src.agents.news_analyst import NewsAnalyst
+
+        return await NewsAnalyst(cfg, conn, llm=ollama).run()
+
+    async def sector_runner(cfg):
+        from src.agents.sector_analyst import SectorAnalyst
+
+        return await SectorAnalyst(cfg, conn, llm=ollama).run()
+
+    async def scout_runner(cfg):
+        from src.agents.scout import ScoutAgent
+
+        return await ScoutAgent(cfg, conn, llm=ollama).run()
 
     cfg = load_watchlist_config(cfg_path)
     if cfg.models is not None:
@@ -145,7 +161,13 @@ def build(conn, cfg_path: str | None) -> Supervisor:  # pragma: no cover — liv
     return Supervisor(
         conn,
         cfg_path=Path(cfg_path) if cfg_path else None,
-        wire=SupervisorWire(market_tools_factory=tools_for, market=make_fleet),
+        wire=SupervisorWire(
+            market_tools_factory=tools_for,
+            market=make_fleet,
+            news_runner=news_runner,
+            sector_runner=sector_runner,
+            scout_runner=scout_runner,
+        ),
     )
 
 

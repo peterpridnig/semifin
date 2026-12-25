@@ -112,6 +112,14 @@ def _to_decimal(value: object, field: str, symbol: str) -> Decimal:
             f"{symbol}: non-finite {field!r} {value!r} — NaN/Inf rejected at "
             "the decimal boundary (§11)"
         )
+    if isinstance(value, float):
+        # yfinance floats (fast_info) are IEEE-754 doubles: e.g. EURCHF=X
+        # rates arrive with 16 fractional digits of binary noise. Normalize
+        # once at the boundary (repr-round-trip + 10dp quantize) so the §11
+        # rejection below keeps targeting real payload sloppiness, not
+        # double precision (§11 never rounds *payload* decimals; floats
+        # are the one format where str() is already the rounding).
+        value = float(format(value, ".10f"))
     d = value if isinstance(value, Decimal) else Decimal(str(value).strip())
     if not d.is_finite():  # NaN/Inf poison arriving as strings
         raise ValueError(f"{symbol}: non-finite {field!r} {value!r} (§11)")
