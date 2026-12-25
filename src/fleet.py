@@ -131,9 +131,16 @@ def market_prompt(
         ],
         "fx_eurusd": fx,
         "task": (
-            "Return MarketBrief JSON only: regime (crisis/normal/calm), "
-            "direction, bias -1..1, confidence 0..1, levels dict, flags list. "
-            "Levels must come from the quoted history, never invented."
+            "Return MarketBrief JSON only, matching the schema exactly: "
+            "top-level keys created_ts (ISO timestamp 'YYYY-MM-DDTHH:MM:SS'), "
+            "schema_version 2, kind 'market', symbol verbatim, regime "
+            "(crisis/normal/calm), direction, bias and confidence as DECIMAL "
+            "STRINGS in quotes (e.g. \"bias\": \"0.35\" — never JSON numbers/"
+            "floats), levels dict of decimal strings, metrics optional dict, "
+            "flags list, notes optional dict (regime_rationale, "
+            "direction_rationale, key_setup), assumptions list, disclaimer "
+            "string. Levels must come from the quoted history, never "
+            "invented. No markdown fences around the JSON."
         ),
     }
 
