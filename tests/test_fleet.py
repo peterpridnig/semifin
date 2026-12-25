@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 from decimal import Decimal
 from pathlib import Path
@@ -210,4 +211,28 @@ def test_two_consecutive_schema_rejects_stop_retrying(conn) -> None:
     rejects = dead_letter_list(conn, agent="MARK-IFX.DE")
     assert [r["reason"].startswith("schema-reject") for r in rejects] == [True] * 2
     assert budget.llm_calls_used(conn, BASE) == 2  # only the 2 rejected hops
+
+
+def test_fenced_json_reply_is_parsed_not_rejected(conn: sqlite3.Connection) -> None:
+    """Cloud models wrap the payload in ```json fences; the hop must parse,
+    not dead-letter it (live 2026-12-25: 8 deterministic rejects per hop)."""
+    payload = _brief("IFX.DE")
+    obj = {
+        "created_ts": payload["created_ts"],
+        "symbol": "IFX.DE",
+        "regime": "normal",
+        "direction": "bullish",
+        "bias": "0.4",  # strings — as a real cloud reply would emit
+        "confidence": "0.7",
+        "levels": {"support_1": "41.00"},
+        "flags": [],
+    }
+    fenced = {"reply": f"```json\n{json.dumps(obj)}\n```"}
+    llm = FakeLLM([fenced])
+    agent = _reject_agent(conn, llm)
+    prompt: dict[str, Any] = {"role": "market_analyst", "symbol": "IFX.DE"}
+    brief = agent.run_brief(prompt)
+    assert str(brief.symbol) == "IFX.DE"  # parsed from the fence, validated
+    assert llm.calls == 1
+    assert dead_letter_list(conn, agent="MARK-IFX.DE") == []
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -181,11 +182,42 @@ class BudgetCutError(RuntimeError):
 
 
 def _extract_payload(raw: JsonDict) -> JsonDict:
-    """Accept either a bare payload or an LLM wrapper ({"reply": ...})."""
+    """Accept either a bare payload or an LLM wrapper ({"reply": ...}).
+
+    Cloud chat models habitually wrap JSON in ```json fences; parse those
+    (and bare JSON strings) into dicts before schema validation, otherwise
+    every hop deterministically rejects and the analyst burns its retries
+    (observed live 2026-12-25: 'schema-reject: 7 errors' x 8 hops).
+    """
     if isinstance(raw, dict) and "reply" in raw:
         reply = raw["reply"]
-        return reply if isinstance(reply, dict) else {"reply": reply}
+        if isinstance(reply, dict):
+            return reply
+        if isinstance(reply, str):
+            parsed = _parse_json_text(reply)
+            if isinstance(parsed, dict):
+                return parsed
+        return {"reply": reply}
+    if isinstance(raw, str):
+        parsed = _parse_json_text(raw)
+        if isinstance(parsed, dict):
+            return parsed
     return raw
+
+
+_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
+
+
+def _parse_json_text(text: str) -> object | None:
+    """Best-effort JSON parse: fenced block first, else the whole string."""
+    if "```" in text:
+        m = _JSON_FENCE_RE.search(text)
+        if m:
+            text = m.group(1)
+    try:
+        return json.loads(text.strip())
+    except (json.JSONDecodeError, AttributeError, TypeError):
+        return None
 
 
 def _safe_args(args: JsonDict) -> JsonDict:
