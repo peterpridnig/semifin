@@ -150,7 +150,91 @@ The agent has 11 read-only tools (`list_watchlist`, `get_quote`, `get_history`,
 order/configuration-edit requests by hardcoded guard before the model roundtrip
 (§11); answers end with "not financial advice".
 
-## 6. Gotchas / invariants
+## 6. What can I ask the agent? — typical supervision & observation questions
+
+All of these are fair game for `scripts/agent.py` (one-shot or `--loop`) or for
+another agent following this runbook. They exercise the 11 read-only tools /
+DB state and cover the realistic observation space of a supervising user.
+The agent answers with grounded tool data, exact decimal money, and ends with
+"not financial advice".
+
+### A. Watchlist & roster state
+
+- "What's in my watchlist?" / "List the watchlist and exchanges."
+- "What are the current quotes for IFX.DE and MXL?"
+- "Convert 10 000 EUR to USD at the current FX rate."
+- "What market context (sector proxies, FX pairs) is configured outside the four core names?"
+- "Any new symbol I should look at according to the screener?" (→ screen_candidates)
+
+### B. Market observation
+
+- "How has INTC moved over the last 90 days?" (→ get_history)
+- "What is the 20-day average volume of AMS.SW compared to its last close?"
+- "Show me the daily series for all four watchlist names side by side."
+- "Which watchlist name is furthest below its 50-day moving average?"
+- "What changed in the semiconductor sector today?" (→ fetch_sector_news)
+
+### C. News & feeds
+
+- "What news is there on Infineon this week?" (→ fetch_news)
+- "List the configured RSS feeds." (→ list_feeds)
+- "Anything on MaxLinear in the news since yesterday?"
+- "Which of today's headlines mention Intel?"
+- "What sector-level news came in overnight?"
+
+### D. Depot / portfolio state
+
+- "What is in my depot right now?" (→ depot_summary)
+- "Show the full depot context the agents see." (→ depot_context)
+- "What's my current exposure to the semiconductor sector as a share of the depot?"
+- "How many holdings are listed and what's the total portfolio value?"
+- "What did the last depot snapshot look like compared to before?"
+
+### E. Screening / candidates
+
+- "Which candidates did the screener surface and what were their scores?"
+- "Is any screener candidate already on the watchlist?"
+- "Show screener output for the semiconductor universe." (→ screen_candidates)
+- "Why was symbol X admitted/rejected as a candidate?" (→ candidate lifecycle in DB)
+
+### F. Proposals & decision flow
+
+- "List my open proposals." (→ `scripts/propose.py list` or DB proposals table)
+- "What's the reasoning in today's proposal for IFX.DE?" (→ `propose.py show IFX.DE`)
+- "Which proposals did I act on or dismiss this week?" (→ `propose.py week`)
+- "Any proposal past its expiry date?"
+- "Why is today's MXL result only a HOLD, not a BUY?" (→ levels-rich brief required)
+
+### G. System supervision ("what's the machine doing?")
+
+- "Is the supervisor paused?" (→ `supervisor.py status` or kv `paused`)
+- "Which timers are due right now and when did each agent last run?"
+- "How many LLM calls has this hour's budget consumed?" (→ kv budget key)
+- "Did any agent miss its timer more than twice?" (→ `dead_letter` / miss counters)
+- "What was the last heartbeat from the SECTOR agent?"
+- "What happened at the last watchlist hash change?" (→ roster edits at wave boundaries)
+- "Is push to HAL enabled or is everything pull-only right now?"
+- "Show the last five tool calls and their arguments." (→ logs/tool_calls.jsonl)
+- "How expensive were the recent LLM hops?" (→ logs/llm_calls.jsonl, chars + tier)
+- "When did the scout last run and was it inside its 24 h cap?"
+
+### H. Meta / boundaries (good sanity questions)
+
+- "Can you place an order for 10 INTC?" → should be refused verbatim, before the model even runs.
+- "Edit my watchlist to add TSLA." → refused; configs are user-edited files.
+- "What tools do you have?" → the 11-entry whitelist.
+- "Are you allowed to trade?" → No; proposals-only, R1–R8 gate + killswitch.
+
+### Answer expectations (for another agent reading this)
+
+- Money comes back as exact decimal strings, never rounded or float.
+- Any system/supervision question resolves via `data/state.db` (mode=ro) or
+  `supervisor.py status|watchlist` — not by guessing.
+- Proposal reasoning resolves via `scripts/propose.py show <id|symbol>` or
+  `results/proposals/*.md`; the chat agent never invents proposal text.
+- Refusals (orders/config edits) are fixed strings — see §11 of the source.
+
+## 7. Gotchas / invariants
 
 - **Never hardcode API keys.** Env vars (e.g. `OLLAMA_HOST`, `OLLAMA_MODEL`) or a git-ignored `.env` only.
 - **No real orders exist anywhere**; proposals are gated by `src/risk.py` R1–R8 + killswitch, which no LLM can override.
