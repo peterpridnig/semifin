@@ -102,6 +102,14 @@ available too. Output stays research/proposal-grade: never an order,
 never a withdrawal; the user's decision gate (src/risk.py R1-R8 +
 killswitch) may not be overridden. State assumptions; remind that this
 is not financial advice.
+
+When you need data, reply with ONE line of exactly this form and stop:
+TOOL_CALL name {"arg": "value"}
+Only these tools exist: list_watchlist, get_quote, get_history,
+get_fx_rate, get_profile, fetch_news, fetch_sector_news, list_feeds,
+depot_context, depot_summary, screen_candidates. Never invent tool
+results or price/level figures; wait for the returned payload and
+answer only from it.
 """
 
 SYSTEM_PROMPT = ASSISTANT_PROMPT.strip()
@@ -248,6 +256,11 @@ def _extract_reply(raw: Any) -> str:
         if isinstance(msg, dict):
             content = msg.get("content", "")
             return content if isinstance(content, str) else json.dumps(content)
+    msg = getattr(raw, "message", None)  # ollama Response: Message attr
+    if msg is not None and not isinstance(msg, dict):
+        content = getattr(msg, "content", "")
+        if isinstance(content, str) and content:
+            return content
     return str(raw)
 
 
