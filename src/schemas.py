@@ -423,8 +423,14 @@ class NewsBrief(_ContractStrict):
     """LLM-authored body — plain URLs allowed as data, directives rejected."""
     risk_flags: TextList = []
     """Injection/resistance notes from the base agent (§4.2 risk fields)."""
-    sources: UrlList
-    """Every claim carries a URL — bare ``http(s)://`` accepted here only."""
+    sources: Annotated[UrlList, Field(min_length=0, max_length=10)]
+    """Every claim carries a URL — bare ``http(s)://`` accepted here only.
+
+    An empty list is allowed only for a drought brief: when the fetched
+    items contain no usable signal the analyst emits a valid NewsBrief
+    (direction "neutral", low confidence, ``sources: []``) instead of
+    prose — a fabricated URL would be worse than an honest empty set.
+    """
 
     @field_validator("sources")
     @classmethod

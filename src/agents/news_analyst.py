@@ -100,15 +100,18 @@ def news_prompt(
             for it in sector_items
         ],
         "task": (
-            "Return NewsBrief JSON only for the strongest cross-symbol news "
-            "signal in the items — exactly these keys, no others, no markdown "
-            "fences: created_ts (ISO 'YYYY-MM-DDTHH:MM:SS', timestamp of this "
-            "brief = as_of), schema_version (the NUMBER 2, not \"2\"), kind "
-            "'news', headline, affected_symbols (subset of the items' "
-            "symbols), direction (bullish/bearish/neutral), confidence as a "
-            "DECIMAL STRING in quotes (\"0.5\" never 0.5), event_date (ISO or "
-            "null), summary, sources (array of at least 2 URLs copied "
-            "verbatim from the items' url fields)."
+            "Return NewsBrief JSON only — exactly these keys, no others, no "
+            "markdown fences: created_ts (ISO 'YYYY-MM-DDTHH:MM:SS', = "
+            "as_of), schema_version (the NUMBER 2, not \"2\"), kind 'news', "
+            "headline, affected_symbols (subset of the items' symbols), "
+            "direction (bullish/bearish/neutral), confidence as a DECIMAL "
+            "STRING in quotes (\"0.5\" never 0.5), event_date (ISO or null), "
+            "summary, sources (array of URLs copied verbatim from the items' "
+            "url fields — at least 2; ONLY if all items lists are empty "
+            "return the drought brief: headline \"No cross-symbol news "
+            "signal\", direction \"neutral\", confidence \"0.1\", "
+            "affected_symbols [], sources [], summary naming the empty "
+            "items). Never invent a URL."
         ),
     }
 

@@ -297,9 +297,14 @@ def test_news_brief_sources_must_be_http_urls() -> None:
         NewsBrief.model_validate({**GOOD_NEWS, "sources": ["no url at all"]})
 
 
-def test_news_brief_empty_sources_fails() -> None:
+def test_news_brief_urls_validated() -> None:
     with pytest.raises(ValidationError):
-        NewsBrief.model_validate({**GOOD_NEWS, "sources": []})
+        NewsBrief.model_validate({**GOOD_NEWS, "sources": ["no url at all"]})
+
+
+def test_news_brief_drought_empty_sources_ok() -> None:
+    """Drought brief: empty sources allowed (§4.2), non-empty must be URLs."""
+    NewsBrief.model_validate({**GOOD_NEWS, "sources": []})
 
 
 def test_candidate_brief_requires_at_least_one_url() -> None:
