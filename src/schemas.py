@@ -326,6 +326,10 @@ TextStrict = Annotated[
 # (observed 313-316 chars, 2026-12-25) and must pass verbatim as sources.
 _URL_MAX_LENGTH: Final[int] = 512
 
+# Proposal citations may embed verbatim Google News redirect URLs — same
+# length class as NewsBrief sources.
+_CITATION_MAX_LENGTH: Final[int] = _URL_MAX_LENGTH
+
 UrlList = Annotated[
     list[Annotated[str, Field(min_length=1, max_length=_URL_MAX_LENGTH)]],
     Field(min_length=1, max_length=10),
@@ -593,7 +597,16 @@ class Proposal(_ContractStrict):
     confidence: Ratio = Field(ge=0, le=1)
     rationale: text_body(10, RATIONALE_MAX_LENGTH, allow_directives=True)
     risks: TextList = []
-    citations: Annotated[list[Text], Field(max_length=20)]
+    citations: Annotated[
+        list[
+            Annotated[
+                str,
+                Field(min_length=1, max_length=_CITATION_MAX_LENGTH),
+                AfterValidator(_screen_str),
+            ]
+        ],
+        Field(max_length=20),
+    ]
     created_ts: Annotated[
         str, Field(min_length=10, max_length=40, pattern=r"\d{4}-\d{2}-\d{2}")
     ]

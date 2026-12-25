@@ -17,3 +17,10 @@ Additionally, for this repository:
   API — outputs are proposals; the user trades at his own broker.
 - Runtime (trade-assistant) tool layer lives in `skills/semifin/` (§9 of the
   proposal) — do not confuse it with the builder agents under `.github/`.
+- **Development & deployment:** Main development happens on **elvwatt**
+  (this machine, `/home/peter/ai/semifin`): all coding and debugging is done
+  here. The repo is continuously committed and pushed to `master`. Whenever
+  something is done, it must be deployed to the **production engine**:
+  the mini pc (`ssh mini-opeter`, user `opeter`), folder
+  `/home/opeter/semifin` — pull the pushed commits there, run the checks,
+  and restart the supervisor loop (`tmux` session `semifin`, user `opeter`).

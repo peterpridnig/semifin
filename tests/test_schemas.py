@@ -409,6 +409,36 @@ def test_fenced_block_in_flag_list_rejected() -> None:
         MarketBrief.model_validate({**GOOD_MARKET, "flags": ["normal", "```"]})
 
 
+def test_proposal_citation_accepts_long_news_url() -> None:
+    # Google News redirect URLs are 313+ chars (observed live 2026-12-25)
+    # and are embedded verbatim in citations; the 300-char tag cap must not
+    # reject them (was killing every PROPOSAL on mini).
+    url = "https://news.google.com/rss/articles/" + "a" * 290  # 326 chars
+    payload = {**GOOD_PROPOSAL, "citations": ["NewsBrief x", url]}
+    proposal = Proposal.model_validate(payload)
+    assert proposal.citations[1] == url
+
+
+def test_proposal_citation_boundary_512() -> None:
+    url = "https://news.google.com/rss/articles/" + "a" * 475  # exactly 512
+    assert len(url) == 512
+    assert Proposal.model_validate({**GOOD_PROPOSAL, "citations": [url]})
+
+
+def test_proposal_citation_still_rejects_overlong_string() -> None:
+    with pytest.raises(ValidationError, match="at most 512"):
+        Proposal.model_validate(
+            {**GOOD_PROPOSAL, "citations": ["x" * 513]},
+        )
+
+
+def test_risks_items_keep_300_cap() -> None:
+    with pytest.raises(ValidationError, match="at most 300"):
+        Proposal.model_validate(
+            {**GOOD_PROPOSAL, "risks": ["x" * 301]},
+        )
+
+
 def test_find_injection_reports_first_reason() -> None:
     assert "fenced code block" in find_injection("```")
     assert find_injection("clean analyst text") is None
