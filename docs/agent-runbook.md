@@ -241,10 +241,13 @@ One-liner — print `RUNNING` / `NOT RUNNING` explicitly:
 ```bash
 tmux has-session -t semifin 2>/dev/null \
   && pgrep -f "supervisor.py run" >/dev/null \
-  && echo "RUNNING" || echo "NOT RUNNING"
+  && { echo "RUNNING"; } \
+  || { echo "NOT RUNNING"; false; }
 ```
 
-Exit code carries the same verdict for scripts/agents: `0` = running, `1` = not running.
+Exit code carries the same verdict for scripts/agents: `0` = running, `1` =
+not running (the trailing `false` makes the ||-branch fail on purpose —
+without it the final echo would mask the verdict with rc 0).
 
 Why this and not just `status`:
 
