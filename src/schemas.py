@@ -322,8 +322,12 @@ TextStrict = Annotated[
     AfterValidator(_screen_str),
 ]
 
+# 512: Google News RSS article URLs are long base64 redirect links
+# (observed 313-316 chars, 2026-12-25) and must pass verbatim as sources.
+_URL_MAX_LENGTH: Final[int] = 512
+
 UrlList = Annotated[
-    list[Annotated[str, Field(min_length=1, max_length=300)]],
+    list[Annotated[str, Field(min_length=1, max_length=_URL_MAX_LENGTH)]],
     Field(min_length=1, max_length=10),
 ]
 
