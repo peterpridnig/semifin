@@ -31,6 +31,9 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S12 | Supervisor core | gate✓ 551 review✓ (fix-d1) | lane/supervisor · ☑ | b5bb0af / merged a4d1acb |
 | S12b | Runtime-watchlist dynamics | gate✓ 551 review✓ (fix-d1) | lane/supervisor · ☑ | b5bb0af / merged a4d1acb |
 | S15 | Stock backtester (optional, M5) | ☐ | master (serial) | — |
+| S16 | Digest HTML generator + HAL skill §5 | ☐ | lane/s16-digest | — |
+| S17 | Proposal publish flow v2 envelope | ☐ | lane/s17-push | — |
+| S18 | Service runtime (mini-only) + instance lock | ☐ | lane/s18-service | — |
 
 ## Log
 
@@ -159,3 +162,13 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   each) so the USD/CHF legs price offline. Digest recipe 9 now reports
   money + stock without a network hit; ask HAL for a full digest rebuild
   once to re-render the Depot section.
+- 2026-12-26 — Stage F (S16–S18) planned and approved; rollout scheduled
+  for **Monday** (weekly ollama budget reset; flash-tier loop traffic
+  ~1.7–2k req/wk ≈ 10–12 pct-pts/day pushed the pool to 97% this week —
+  measured live: 11,809 flash requests). Plan entered in
+  docs/full-proposal.md §12 Stage F + §13 M6. Sequencing S16 (digest
+  generator + HAL skill §5) → S17 (proposal publish v2, link-only,
+  mandatory verbatim fallback) → S18 (systemd user service + DB-backed
+  single-instance lock, cutover supervised on mini with kill-test).
+  Lanes intentionally NOT opened before Monday (development under budget
+  pressure deferred; board rows parked ☐).

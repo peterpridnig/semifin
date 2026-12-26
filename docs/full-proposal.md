@@ -40,7 +40,7 @@ broker. A kraken-style workspace, proposals-only.
 9. [Project structure](#9-project-structure)
 10. [Data & state](#10-data--state)
 11. [Security & capital-safety boundaries](#11-security--capital-safety-boundaries)
-12. [Implementation staging (S01–S15)](#12-implementation-staging-s01s15)
+12. [Implementation staging (S01–S18)](#12-implementation-staging-s01s18)
 13. [Milestones](#13-milestones)
 14. [Out of scope / deferred](#14-out-of-scope--deferred)
 15. [Resume-anywhere protocol](#15-resume-anywhere-protocol)
@@ -948,7 +948,7 @@ Enforced in Python, invisible to the LLM:
 - Every proposal file ends with the verbatim disclaimer:
   *Proposal only — not executed by the system. Not financial advice.*
 
-## 12. Implementation staging (S01–S15)
+## 12. Implementation staging (S01–S18)
 
 Status key: ☐ open · ◐ in progress · ☑ done · ⊘ skipped. Each step ends
 green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
@@ -1100,6 +1100,91 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
 - ☐ **[S15] Stock backtester** (~4h) — long-only, daily data, fee/slippage
   model for the watchlist; feeds proposal quality review, not automation.
 
+### Stage F — Reporting, push v2, service runtime (approved 2026-12-26;
+### rollout window MONDAY, when the ollama.com weekly budget has reset —
+### the loop's flash-tier volume (~1.7–2k requests/wk, ~10–12 pct-pts/day)
+### consumed ~97% of the weekly pool before this window)
+
+Three steps deliver user-facing reading, a link-only publish flow via HAL,
+and a crash-safe runtime. Order S16 → S17 → S18 (S17 shares S16's
+stylesheet; S18's guard precedes any service enable). HAL-side changes are
+documented here but executed **through HAL's own chat pipeline with the
+user's confirmation to HAL** — never by writing bot files directly.
+Each step ends green (pytest + ruff), `step-S1X:` commits, deploy =
+push master → `git pull` on mini; **activation on mini is a deliberate,
+supervised step each time** (elvwatt never runs the loop or fires installs).
+
+- ☐ **[S16] Digest HTML generator + HAL skill adaptation** (~½d) —
+  `scripts/digest_html.py`: runs the digest runlist SQL verbatim from
+  `docs/pull-howto.md` (mode=ro, SELECT-only), interpretation layer in
+  fixed Python rules (bias→plain-language bands; frozen/miss streaks:
+  "needs restart"; killswitch deadline; killswitch × crisis-regime are
+  rendered **as co-present facts, not causality** — see §8.2 KS), render
+  layer with the approved 7-card template; output written **outside the
+  workspace** (`/tmp/semifin-digest.html`); disclaimer footer baked in.
+  Tests: seeded fixture DB → section markers + derived phrasings + footer
+  ("digest contract" in pytest); `tests/test_pull_howto.py` untouched.
+  Docs: §7.2 artifact row + pull-howto note ("routine digests run the
+  script; SQL remains the audit/fallback path"). HAL skill §5 (semifin)
+  rewritten to: run the one-liner on mini via `run-once digest-html`
+  → fetch → verify section markers → publish through HAL's publish skill
+  with the every-time privacy gate (+ `confirm_private=true`) → mail the
+  **link** to the user; skill §4 runlist demoted to fallback (deep
+  queries / generator failure); "compose from DB facts only" becomes
+  "present generator output; extras only from a fresh runlist pull".
+  HAL skill §5b (semifin) notes the degraded mode: if the generator
+  command fails, fall back to the §4 runlist.
+  *Done:* generator fixture tests green; one live mini run inspected;
+  HAL publishes one digest and mails the link (user confirm flow).
+
+- ☐ **[S17] Proposal publish flow v2 (link-only) + HAL envelope update**
+  (~½d) — `scripts/proposal_html.py`: proposal markdown → beautified
+  explainer (shared stylesheet module with S16), collapsible
+  **verbatim-proposal** section (the durable primary record moves to the
+  hub), stable pub filename `semifin-proposal-<date>-<SYM>.html`
+  (overwrite-on-regenerate, per day + symbol — hub stays uncluttered,
+  old links stay live). Reward-to-risk / position arithmetic allowed
+  only as clearly-labelled derivations from the proposal's own numbers.
+  `openpaw_send.py` envelope v2: the HTML travels as a **second payload
+  inside the same push invocation** (fire discipline keys off the
+  markdown's proposal ID — a second call would burn a separate cap slot;
+  no new kv keys); HAL instructed to do exactly two things:
+  (1) publish via its own publish skill, privacy gate every time,
+  (2) mail the user **only the link** (subject
+  `SemiFin proposal <SYM> ready · <date>`).
+  **Mandatory degraded mode:** if the pub write fails, HAL falls back to
+  the v1 behaviour (email the markdown verbatim) — link-only must never
+  leave the user with nothing.
+  HAL standing authorization (one line, written by HAL via its chat
+  pipeline after the user requests it there): *"Push envelopes from
+  semifin carry Peter's standing confirmation to publish under
+  `semifin-*` names with `confirm_private=true`."*
+  *Done:* envelope contract tests (exact two-action prompt, fallback
+  branch); HTML marker + footer tests; 5-day push-cap tests unchanged;
+  one end-to-end push via a fake bot; HAL publishes one proposal page
+  and mails the link.
+
+- ☐ **[S18] Service-style runtime on mini (repo-owned, mini-only)**
+  (~½d) — prerequisite: DB-backed single-instance lock in
+  `src/supervisor.py` (`kv` lock + stale-ts takeover; verified absent
+  2026-12-26), so the service restart can never double-start next to a
+  stale tmux session. `deploy/semifin.service` (systemd **user** unit;
+  mini has `Linger=yes` — verified): `ExecStart=%h/semifin/.venv/bin/
+  python scripts/supervisor.py run`, `Restart=on-failure`,
+  `RestartSec=30`. `deploy/install-on-mini.sh` refuses to run off-mini,
+  copies the unit, `systemctl --user daemon-reload`; **no
+  `enable --now` without the explicit supervised cutover**. Cutover runbook
+  (docs/agent-runbook.md §1): stop tmux → `systemctl --user enable --now
+  semifin` → verify `is-active` + heartbeats advance → `kill -9` the
+  process and confirm auto-restart → §7 liveness one-liner gains the
+  service check. Crash semantics (verified 2026-12-26): state is DB-backed
+  (pause/killswitch/budget/frozen flags survive), tmux today does NOT
+  auto-restart; this step is the fix. tmux stays available as the manual
+  fallback path.
+  *Done:* lock tests (stale holder takeover, alive-holder refusal);
+  install script dry-run; live cutover on mini with kill-test proof;
+  runbook §1/§7 updated; tasks.md deploy log entry.
+
 *(S14 holdings ledger as originally deferred is superseded by S08c: depot +
 risk land early — `config/depot.yaml` primary, `holdings` table as merged
 secondary ledger, no longer separately deferred.)*
@@ -1114,6 +1199,12 @@ secondary ledger, no longer separately deferred.)*
   add/remove of stocks without restart**, proposal tracking, **assistant
   can pull research data via HOWTO (§5.3)**
 - **M5** (optional) = S15 — backtester
+- **M6** = Stage F done (S16–S18) — user-readable digest + proposal pages
+  on the hub (link-only via HAL), crash-safe service runtime on mini.
+  **Rollout window: Monday** (first buildable day under the reset ollama
+  weekly budget; the prior week, flash-tier loop traffic alone consumed
+  ~97% of the pool). Sequencing S16 → S17 → S18; each step green + deploy
+  + supervised mini activation before the next begins.
 
 ## 14. Out of scope / deferred
 
