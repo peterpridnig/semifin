@@ -342,6 +342,34 @@ def test_marks_skip_total_when_fx_missing(
     assert "total_equity" not in snap
 
 
+def test_marks_cash_only_depot_marks_cash_as_equity(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    # no positions, cash only: cash_in_base + total_equity (= cash) still
+    # marked so the digest shows the account value (config/depot.yaml edit
+    # 2026-12-26: 10,000 EUR, no holdings)
+    yaml_file = tmp_path / "depot_cash_only.yaml"
+    yaml_file.write_text(
+        'as_of: 2026-12-26\n'
+        'currency: EUR\n'
+        'cash:\n  EUR: "10000.00"\n'
+        "positions: []\n",
+        encoding="utf-8",
+    )
+    state = load_depot_state(
+        conn, depot_path=yaml_file, now=NOW, marks_dir=tmp_path
+    )
+    assert state.positions == []
+    snap = {
+        str(r["key"]): str(r["value"])
+        for r in conn.execute("SELECT key, value FROM depot_snapshot")
+    }
+    assert snap["symbol_count"] == "0"
+    assert Decimal(snap["cash_in_base"]) == Decimal("10000.00")
+    assert Decimal(snap["total_equity"]) == Decimal("10000.00")
+    assert not any(k.startswith(("value_", "mark_ts_", "qty_")) for k in snap)
+
+
 def test_marks_chf_via_inverted_pair(conn: sqlite3.Connection, tmp_path: Path) -> None:
     # .SW suffix → CHF; EURCHF=X stored close is CHF per EUR ⇒ invert
     cfg_raw = {
@@ -389,9 +417,12 @@ def test_marks_zero_cash_leg_ne_no_rate(
     ).quantize(Decimal("0.01"))
 
 
-def test_marks_absent_when_state_has_no_positions(
+def test_marks_cash_only_state_updates_equity_keys(
     conn: sqlite3.Connection, tmp_path: Path
 ) -> None:
+    # 2026-12-26 behaviour change: a cash-only depot (no positions) marks
+    # cash_in_base/total_equity (= cash) so digests show the account value;
+    # the old "no positions ⇒ no marks" rule applied only to stock marks.
     cfg_raw = {
         "as_of": "2026-12-20",
         "currency": "EUR",
@@ -407,5 +438,6 @@ def test_marks_absent_when_state_has_no_positions(
         str(r["key"]): str(r["value"])
         for r in conn.execute("SELECT key, value FROM depot_snapshot")
     }
-    assert "total_equity" not in snap
+    assert Decimal(snap["total_equity"]) == Decimal("100.00")
+    assert Decimal(snap["cash_in_base"]) == Decimal("100.00")
     assert snap["symbol_count"] == "0"

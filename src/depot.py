@@ -540,7 +540,9 @@ def _mirror_marks(
     base currency) and ``mark_ts_<SYM>``. When EVERY leg priced — every
     qty>0 position and every non-zero foreign cash — also ``cash_in_base``
     and ``total_equity`` (cash + Σ value); otherwise those two keys are
-    omitted rather than approximated (§11: never invent)."""
+    omitted rather than approximated (§11: never invent). A cash-only
+    depot (no positions) also marks ``cash_in_base`` / ``total_equity``:
+    with no stock legs the completeness check covers the cash legs alone."""
     base_ccy = state.currency.strip().upper()
     marks: dict[str, str | Decimal] = {}
     rates = _mirror_fx_rates(store_dir, fx_pairs, base_ccy)
@@ -604,7 +606,9 @@ def mirror_snapshot(
     bar ts) and, when every leg prices offline, ``cash_in_base`` +
     ``total_equity`` (§7.2; supervisor cycles pass ``fx_pairs`` from the
     watchlist config). Marks stay absent — not approximated — on missing
-    offline data; the CLI builder never writes the mirror (§5.3)."""
+    offline data; the CLI builder never writes the mirror (§5.3). A
+    cash-only depot (no positions) also marks ``cash_in_base`` and
+    ``total_equity`` (= cash), so the digest shows the account value."""
     snapshot: dict[str, str | Decimal | None] = {
         "as_of": state.as_of,
         "currency": state.currency,
@@ -619,7 +623,7 @@ def mirror_snapshot(
         snapshot[f"qty_{sym}"] = pos.qty
         snapshot[f"avg_{sym}"] = pos.avg_price
         snapshot[f"src_{sym}"] = pos.source
-    if marks_dir is not None and state.positions:
+    if marks_dir is not None and (state.positions or any(state.cash.values())):
         snapshot.update(_mirror_marks(state, Path(marks_dir), dict(fx_pairs or {})))
     computed_at = f"{state.as_of}T00:00:00"
     depot_snapshot_replace(conn, snapshot, computed_at)
