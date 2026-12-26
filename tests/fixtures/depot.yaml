@@ -1,0 +1,21 @@
+# Test fixture depot — NOT the live depot. Mirrors the §7.2 example state
+# the risk-gate math (R1 cap, R2 concentration, KS reference) was written
+# against: equity = 1500 + 50·41.20 + 100·34.10 = 6970.00. The real
+# config/depot.yaml is user-owned and changes after every trade, so tests
+# must never read its values.
+as_of: 2026-12-20
+freshness_days: 7
+
+currency: EUR
+
+cash:
+  EUR: 1500.00
+  USD: 0.00
+
+positions:
+  - symbol: IFX.DE
+    qty: 50
+    avg_price: 41.20
+  - symbol: INTC
+    qty: 100
+    avg_price: 34.10

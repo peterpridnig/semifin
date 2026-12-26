@@ -7,20 +7,16 @@
 # marks the depot stale — the builder then falls back to capital_pct sizing
 # and R1/R2 caps are evaluated at half their limits (§7.2). A stale depot
 # never vetoes by itself — it only shrinks proposals.
-as_of: 2026-12-20
+#
+# 2026-12-26: depot reset — 10,000 EUR cash, no holdings.
+as_of: 2026-12-26
 freshness_days: 7
 
 # account currency — proposals always state the currency (§7)
 currency: EUR
 
 cash: # known account balance per currency, ≥ 0, decimal strings
-  EUR: 1500.00
-  USD: 0.00
+  EUR: "10000.00"
+  USD: "0.00"
 
-positions: # zero or more; symbol must be in the §11 watchlist allowlist
-  - symbol: IFX.DE
-    qty: 50
-    avg_price: 41.20
-  - symbol: INTC
-    qty: 100
-    avg_price: 34.10 # currency taken from the watchlist §7 mapping
+positions: [] # zero or more; symbol must be in the §11 watchlist allowlist

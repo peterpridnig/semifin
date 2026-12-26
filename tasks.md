@@ -172,3 +172,18 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   single-instance lock, cutover supervised on mini with kill-test).
   Lanes intentionally NOT opened before Monday (development under budget
   pressure deferred; board rows parked ☐).
+- 2026-12-26 — Depot reset to cash-only (EUR 10,000, no holdings;
+  config/depot.yaml committed as the new shipped state) pulled three
+  latent bugs out with it: (1) `depot.mirror_snapshot` gated ALL marks on
+  positions — a cash-only depot never marked `cash_in_base`/`total_equity`
+  (fixed f6c116c, gate now `positions or any(cash)`). (2)
+  `risk._stored_reference` summed every `cash_*` snapshot key including
+  the derived `cash_in_base` mark ⇒ double-counted cash faked a −50%
+  drawdown that armed the killswitch on every cycle and vetoed all BUYs
+  — fixed with a strict `cash_<ISO-4217>` regex; regression test proves
+  the old code fails it. (3) The suite's value assertions were pinned to
+  the user-owned `config/depot.yaml` (broke on mini's live edit): tests
+  now use the fixed fixture `tests/fixtures/depot.yaml` (6970-EUR §7.2
+  example); shipped-yaml test is structural-only; supervisor/propose
+  sizing tests pin `DEPOT_PATH` to the fixture. Gate: 575 tests + ruff
+  green.

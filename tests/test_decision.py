@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+import src.depot as src_depot
 from src import risk
 from src.db import brief_write, proposal_write
 from src.db import open as open_db
@@ -46,9 +47,8 @@ from src.risk import GateResult, cooldown_write
 from src.schemas import DISCLAIMER, DepotState, Proposal
 
 ROOT = Path(__file__).resolve().parents[1]
-YAML_PATH = ROOT / "config" / "depot.yaml"
+YAML_PATH = ROOT / "tests" / "fixtures" / "depot.yaml"
 RISK_CFG_PATH = ROOT / "config" / "risk.yaml"
-
 # §4.4 anchor: briefs minted at BRIEF_TS; NOW is inside every gate window.
 BRIEF_TS = datetime(2026, 12, 22, 13, 0, tzinfo=UTC)
 NOW = datetime(2026, 12, 22, 13, 30, tzinfo=UTC)  # 14:30 CET — regular hours
@@ -740,6 +740,9 @@ def test_propose_buy_writes_md_and_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     module = _load_propose(monkeypatch, tmp_path)
+    # pin the depot to the fixed test fixture: sizing math (150 = 10% of
+    # 1500 free capital) must not depend on the user-owned shipped file
+    monkeypatch.setattr(src_depot, "DEPOT_PATH", YAML_PATH)
     ts = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=5)
     ts = ts.strftime("%Y-%m-%dT%H:%M:%SZ")
     db_path = tmp_path / "state.db"

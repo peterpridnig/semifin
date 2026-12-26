@@ -406,11 +406,19 @@ def _upsert_kv(conn: sqlite3.Connection | None, key: str, value: str) -> None:
 
 def _stored_reference(conn: sqlite3.Connection | None) -> Decimal | None:
     """Stored depot_snapshot reference (§8.2 note): Σ qty·avg over the
-    mirror's ``qty_``/``avg_`` rows plus ``cash_`` rows."""
+    mirror's ``qty_``/``avg_`` rows plus ``cash_`` rows.
+
+    Only ``cash_<ISO-4217-code>`` rows count — the derived mark key
+    ``cash_in_base`` (cash already converted into the base currency) is
+    NOT a cash ledger row. Summing it too would double-count cash and
+    fake a −50% drawdown against a cash-only depot (2026-12-26 depot:
+    cash_EUR 10000 + cash_in_base 10000 = reference 20000 vs equity
+    10000), arming the killswitch on every cycle."""
     rows = _safe_query(conn, "SELECT key, value FROM depot_snapshot")
     if rows is None:
         return None
     snap = {str(r["key"]): str(r["value"]) for r in rows}
+    cash_re = re.compile(r"^cash_([A-Za-z]{3})$")
     total = Decimal("0")
     seen_any = False
     for key, text in snap.items():
@@ -420,7 +428,7 @@ def _stored_reference(conn: sqlite3.Connection | None) -> Decimal | None:
             if qty is not None and avg is not None:
                 total += qty * avg
                 seen_any = True
-        elif key.startswith("cash_"):
+        elif cash_re.match(key):
             amount = parse_level(text)
             if amount is not None:
                 total += amount

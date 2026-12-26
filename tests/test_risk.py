@@ -10,14 +10,16 @@ from pathlib import Path
 import pytest
 
 from src import risk
+from src.db import depot_snapshot_replace
 from src.db import open as open_db
 from src.depot import load_depot_state
 from src.schemas import DepotPosition, DepotState
 
-YAML_PATH = Path(__file__).resolve().parents[1] / "config" / "depot.yaml"
+YAML_PATH = Path(__file__).resolve().parent / "fixtures" / "depot.yaml"
 RISK_CFG_PATH = Path(__file__).resolve().parents[1] / "config" / "risk.yaml"
 
-# §7.2 shipped depot: equity = 1500 + 50·41.20 + 100·34.10 = 6970.00;
+# §7.2 fixture depot (tests/fixtures/depot.yaml — mirrored §7.2 example):
+# equity = 1500 + 50·41.20 + 100·34.10 = 6970.00;
 # free capital (cash) = 1500.00 ⇒ R1 cap 150.00; IFX.DE 2060/6970 = 29.56%.
 NOW = datetime(2026, 12, 22, 14, 30, tzinfo=UTC)  # 15:30 CET — regular hours
 OFF_HOURS_NOW = datetime(2026, 12, 22, 23, 0, tzinfo=UTC)  # 00:00 CET
@@ -434,6 +436,36 @@ def test_killswitch_no_reference_idle(
     conn.execute("DELETE FROM depot_snapshot")
     res2 = _results(_ok_buy(), cfg, depot_state, conn)["KS"]
     assert res2.ok is True  # no mirror at all ⇒ idle
+
+
+def test_killswitch_reference_ignores_cash_in_base_mark(
+    conn: sqlite3.Connection, cfg: object
+) -> None:
+    # 2026-12-26 depot (EUR 10000 cash, no positions): the derived mark key
+    # ``cash_in_base`` sits in the same snapshot table as the ``cash_<CCY>``
+    # ledger rows. It must NOT add to the KS reference — double-counting
+    # cash fakes a −50% drawdown (reference 20000 vs equity 10000) and
+    # arms the pause on every cycle, vetoing all BUYs.
+    depot_snapshot_replace(        conn,
+        {
+            "as_of": "2026-12-26",
+            "currency": "EUR",
+            "stale": "0",
+            "symbol_count": "0",
+            "ledger_newer_rows": "0",
+            "cash_EUR": Decimal("10000.00"),
+            "cash_USD": Decimal("0.00"),
+            "cash_in_base": Decimal("10000.00"),
+            "total_equity": Decimal("10000.00"),
+        },
+        "2026-12-26T00:00:00",
+    )
+    state = load_depot_state(conn, depot_path=YAML_PATH, now=NOW, mirror=False)
+    cash_only = state.model_copy(
+        update={"cash": {"EUR": Decimal("10000.00"), "USD": Decimal("0.00")}}
+    )
+    res = _results(_ok_buy(), cfg, cash_only, conn)["KS"]
+    assert res.ok is True, res.message  # reference 10000 == equity ⇒ idle
 
 
 def test_killswitch_sell_allowed(conn: sqlite3.Connection, cfg: object) -> None:

@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 
+import src.depot as src_depot
 from src.db import (
     brief_write,
     dead_letter_list,
@@ -35,6 +36,7 @@ from src.db import (
     kv_set_int,
 )
 from src.db import open as open_db
+from src.depot import DEPOT_PATH  # noqa: F401 — patched below / contract pin
 from src.supervisor import (
     ALLOWED_MISSES,
     KEY_PAUSED,
@@ -52,6 +54,9 @@ from src.supervisor import (
 from tests.test_decision import _load_propose, _seed_briefs
 
 ROOT = Path(__file__).resolve().parents[1]
+#: fixed fixture yaml (6970-EUR §7.2 example) — supervisor sizing tests pin
+#: DEPOT_PATH here so the math never depends on the user-owned shipped file
+FIXTURE_DEPOT_YAML = ROOT / "tests" / "fixtures" / "depot.yaml"
 
 T0 = datetime(2026, 1, 5, 14, 0, tzinfo=UTC)
 FRESH = (datetime.now(UTC) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -570,6 +575,9 @@ def test_run_once_proposal_renders_buy_without_llm(
     conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     module = _load_propose(monkeypatch, tmp_path)
+    # pin the depot to the fixed test fixture (sizing math below); without
+    # this the cycle loads the user-owned shipped config/depot.yaml
+    monkeypatch.setattr(src_depot, "DEPOT_PATH", FIXTURE_DEPOT_YAML)
     db_path = tmp_path / "state.db"
     _seed_briefs(db_path, FRESH, symbol="IFX.DE")
     sup_conn = open_db(db_path, check_same_thread=False)
