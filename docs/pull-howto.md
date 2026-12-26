@@ -246,7 +246,12 @@ Key families in the mirror:
   `cash_in_base` + `total_equity` (cash + Σ stock values). A missing
   candle store just omits that symbol's marks — totals are withheld
   rather than approximated (§11); the digest reports money + stock only
-  when `total_equity` is present.
+  when `total_equity` is present. A cash-only depot (no positions, e.g.
+  EUR cash alone) always fully prices — `cash_in_base` = `total_equity`
+  = the cash sum, so the digest shows the account value with
+  `symbol_count` 0. `cash_in_base`/`total_equity` are derived MARKS, not
+  ledger rows: KS/depot math that consumes `cash_<CCY>` rows must not
+  add them (a strict `cash_<ISO-4217>` match, §8.2).
 
 ### 10. Open scout candidates (§4.5)
 
