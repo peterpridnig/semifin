@@ -113,7 +113,10 @@ Only these tools exist: list_watchlist, get_quote, get_history,
 get_fx_rate, get_profile, fetch_news, fetch_sector_news, list_feeds,
 depot_context, depot_summary, screen_candidates. Never invent tool
 results or price/level figures; wait for the returned payload and
-answer only from it.
+answer only from it. get_history returns the 720 most recent bars from
+the local store, OLDEST FIRST; the first bar is the oldest date, not the
+most recent one — when asked for a range, report the newest bar's ts and
+say if it is stale rather than presenting the oldest bar as current.
 """
 
 SYSTEM_PROMPT = ASSISTANT_PROMPT.strip()
@@ -456,8 +459,11 @@ def run_loop(
     """Interactive loop: blurple `you>` prompt, fuchsia replies (Discord-like)."""
     global _parse_namespace  # noqa: PLW0603 — color gate reads the flag
     _parse_namespace = argparse.Namespace(json_mode=json_mode)
-    print(_meta("Interactive mode — type 'quit' to exit.") if not json_mode
-          else "Interactive mode — type 'quit' to exit.")
+    print(
+        _meta("Interactive mode — type 'quit' to exit.")
+        if not json_mode
+        else "Interactive mode — type 'quit' to exit."
+    )
     while True:
         try:
             turn = input(_you("you> ") if not json_mode else "you> ").strip()
