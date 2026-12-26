@@ -71,7 +71,9 @@ def audit_lines(tmp_path: Path) -> list[dict]:
     return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
 
 
-def stub_yfinance(monkeypatch: pytest.MonkeyPatch, ticker: object | None = None) -> dict[str, int]:
+def stub_yfinance(
+    monkeypatch: pytest.MonkeyPatch, ticker: object | None = None
+) -> dict[str, int]:
     """Minimal yfinance stub module in sys.modules; records Ticker() calls."""
     calls = {"ticker": 0}
 
@@ -277,6 +279,8 @@ def test_get_history_reads_store_decimal_strings_no_floats(env: Path) -> None:
     assert out["symbol"] == "IFX.DE" and out["count"] == 2
     assert out["timeframe"] == "1d"
     assert out["bars"][0]["ts"] == "2026-12-01T00:00:00+00:00"  # oldest first
+    assert out["oldest_ts"] == "2026-12-01T00:00:00+00:00"
+    assert out["newest_ts"] == "2026-12-02T00:00:00+00:00"
     assert out["bars"][-1]["close"] == "43.0100000000"
     assert all(isinstance(b["volume"], int) for b in out["bars"])
     assert all(
@@ -297,6 +301,7 @@ def test_get_history_capped_at_720_most_recent(env: Path) -> None:
     out = mc.get_history("INTC", limit=100_000)
     assert out["count"] == mc._HISTORY_CAP == 720
     assert out["capped"] is True
+    assert out["newest_ts"] == bars[-1][0]
     assert out["bars"][0]["ts"] == (start + timedelta(days=30)).isoformat()
     assert out["bars"][-1]["ts"] == (start + timedelta(days=749)).isoformat()
     under = mc.get_history("INTC", limit=50)
@@ -319,7 +324,9 @@ def test_get_history_missing_or_empty_store_never_ingests(
 
 def test_get_history_hourly_timeframe_reads_hour_store(env: Path) -> None:
     """1h rows live in the same per-symbol store (S04 schema) and read back."""
-    write_bars(env, "IFX.DE", [("2026-12-01T09:00:00+00:00", "41.2", "42", "41", "41.9", 5)])
+    write_bars(
+        env, "IFX.DE", [("2026-12-01T09:00:00+00:00", "41.2", "42", "41", "41.9", 5)]
+    )
     out = mc.get_history("IFX.DE", timeframe="1h")
     assert out["timeframe"] == "1h" and out["count"] == 1
 
@@ -498,7 +505,14 @@ def test_compare_month_over_month_mixed_symbols(
     """One covered, one uncovered symbol: row errors don't sink the rest."""
     base = datetime(2026, 10, 1, tzinfo=UTC)
     bars = [
-        ((base + timedelta(days=i)).isoformat(), "40", "41", "39", str(Decimal("40") + i), 5)
+        (
+            (base + timedelta(days=i)).isoformat(),
+            "40",
+            "41",
+            "39",
+            str(Decimal("40") + i),
+            5,
+        )
         for i in range(40)
     ]
     write_bars(env, "IFX.DE", bars)
@@ -523,7 +537,14 @@ def test_mom_rows_carry_cadence_marker_single_cadence(env: Path) -> None:
     """One distinct time-of-day → ``mixed_cadence`` False, timeframes listed."""
     base = datetime(2026, 10, 1, tzinfo=UTC)
     bars = [
-        ((base + timedelta(days=i)).isoformat(), "40", "41", "39", str(Decimal("40") + i), 5)
+        (
+            (base + timedelta(days=i)).isoformat(),
+            "40",
+            "41",
+            "39",
+            str(Decimal("40") + i),
+            5,
+        )
         for i in range(40)
     ]
     write_bars(env, "IFX.DE", bars)
@@ -531,7 +552,9 @@ def test_mom_rows_carry_cadence_marker_single_cadence(env: Path) -> None:
     # daily bars at 00:00 UTC — a single cadence was read, and it is said
     assert row["timeframes"] == ["00:00"]
     assert row["mixed_cadence"] is False
-    assert Decimal(row["pct_change"]) == (Decimal("79") / Decimal("49") - 1).quantize(_Q)
+    assert Decimal(row["pct_change"]) == (Decimal("79") / Decimal("49") - 1).quantize(
+        _Q
+    )
 
 
 def test_mom_rows_flag_mixed_cadence_store(env: Path) -> None:
@@ -548,7 +571,9 @@ def test_mom_rows_flag_mixed_cadence_store(env: Path) -> None:
     assert row["mixed_cadence"] is True  # the silent-mixing seam made loud
     assert row["timeframes"] == ["00:00", "04:00", "05:00"]
     # MoM math stays decimal-correct on the mixed store
-    assert Decimal(row["pct_change"]) == (Decimal("46") / Decimal("40.5") - 1).quantize(_Q)
+    assert Decimal(row["pct_change"]) == (Decimal("46") / Decimal("40.5") - 1).quantize(
+        _Q
+    )
     # no floats in the payload
     assert "e" not in row["pct_change"].lower() and "." in row["pct_change"]
 

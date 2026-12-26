@@ -98,6 +98,7 @@ def set_clock(fn: Callable[[], datetime]) -> None:
 
 # --- decimal boundary: the single sanctioned bridge (§11) ------------------------
 
+
 def _to_decimal(value: object, field: str, symbol: str) -> Decimal:
     """yfinance float/str/None → Decimal or raise; NaN/Inf are poison.
 
@@ -171,9 +172,7 @@ class ToolCallLogger:
     ``src.budget``.
     """
 
-    def __init__(
-        self, path: Path, clock: Callable[[], datetime] | None = None
-    ) -> None:
+    def __init__(self, path: Path, clock: Callable[[], datetime] | None = None) -> None:
         self.path = path
         self._clock = clock or (lambda: datetime.now(UTC))
         self._fh: IO[str] | None = None
@@ -229,9 +228,7 @@ def _cfg() -> config.WatchlistConfig:
     return config.load_watchlist_config()
 
 
-def guard_symbol(
-    symbol: str, cfg: config.WatchlistConfig | None = None
-) -> str:
+def guard_symbol(symbol: str, cfg: config.WatchlistConfig | None = None) -> str:
     """§11 gate: normalized-allowlisted or concrete ValueError, pre-API."""
     normalized = config.normalize_symbol(symbol)
     if not (_cfg() if cfg is None else cfg).is_allowed(normalized):
@@ -391,16 +388,15 @@ def _get_quote_impl(symbol: str) -> dict[str, Any]:
     return result
 
 
-def get_history(
-    symbol: str, timeframe: str = "1d", limit: int = 720
-) -> dict[str, Any]:
+def get_history(symbol: str, timeframe: str = "1d", limit: int = 720) -> dict[str, Any]:
     """Capped OHLCV read from the per-symbol candle store (data/candles/).
 
     Serve-from-store only — a read tool never ingests and never calls
     yfinance (S04 writers own that path). Missing or empty store ⇒
     ``{"error": "no data; run ingest"}``. Prices are decimal-strings read
     from the S04 schema; volume stays int. At most 720 most-recent bars,
-    oldest → newest.
+    oldest → newest, with ``newest_ts``/``oldest_ts`` echoed so callers
+    (LLMs included) cannot mistake the oldest row for current data.
     """
     return _timed(
         "get_history",
@@ -459,6 +455,8 @@ def _get_history_impl(symbol: str, timeframe: str, limit: int) -> dict[str, Any]
         "bars": bars,
         "count": len(bars),
         "capped": len(bars) == _HISTORY_CAP,
+        "newest_ts": bars[-1]["ts"],
+        "oldest_ts": bars[0]["ts"],
         **_cadence_tags([b["ts"] for b in bars]),
     }
 
