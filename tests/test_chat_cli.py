@@ -1,8 +1,8 @@
-"""S10 — scripts/agent.py: read-only chat CLI over registered tools.
+"""S10 — scripts/chat.py: read-only chat CLI over registered tools.
 
 Done criteria (§12 S10): refusal + normal tool flows verified; every
 registry name is in READ_ONLY_TOOLS and no order-like name leaks in. All
-model transport is faked via :func:`scripts.agent.set_chat_fn` and
+model transport is faked via :func:`scripts.chat.set_chat_fn` and
 loop-mode tests swap in a recording fake executor — no network, no real
 tool side effects; the single real-skill-fn test (:test_wiring_real_tool)
 runs ``list_watchlist`` under the env fixture (log redirection to
@@ -11,15 +11,19 @@ tmp_path, test_market_client pattern; no network for it either).
 
 from __future__ import annotations
 
+import builtins
+import io
+import json
 import sys
 from collections.abc import Callable, Iterator
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import scripts.agent as ag
+import scripts.chat as ag
 import skills.semifin.market_client as mc
 from skills.semifin.config import load_watchlist_config
 from src.db import open as open_db
@@ -28,6 +32,8 @@ ReplyFn = Callable[..., object]
 
 REFUSAL_SNIPPET = "read-only workspace — proposals only"
 FAKE_TS = "2026-12-22T14:30:00+00:00"
+
+_PROMPTS: list[str] = []
 
 
 # --- fixtures ---------------------------------------------------------------
@@ -53,6 +59,41 @@ def fake_chat_sequence(replies: list[str]) -> tuple[ReplyFn, list[list]]:
         return {"reply": queue.pop(0) if queue else ""}
 
     return chat, calls
+
+
+@pytest.fixture(autouse=True)
+def _prompt_recorder(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Record every prompt string handed to input() for ANSI assertions."""
+    _PROMPTS.clear()
+    real_input = builtins.input
+
+    def recording_input(prompt: str = "") -> str:
+        _PROMPTS.append(prompt)
+        return real_input(prompt)
+
+    monkeypatch.setattr(builtins, "input", recording_input)
+    yield
+    _PROMPTS.clear()
+
+
+@pytest.fixture()
+def loop_turns(monkeypatch: pytest.MonkeyPatch):
+    """Scripted input() sequence ending in 'quit' for run_loop tests.
+
+    Wraps (does not replace) the autouse recording_input so _PROMPTS keeps
+    capturing prompt strings for the color assertions.
+    """
+
+    def factory(*words: str) -> None:
+        turns = iter([*words, "quit"])
+
+        def scripted(prompt: str = "") -> str:
+            _PROMPTS.append(prompt)
+            return next(turns)
+
+        monkeypatch.setattr(builtins, "input", scripted)
+
+    return factory
 
 
 @pytest.fixture()
@@ -301,3 +342,84 @@ def test_module_seam_resets_to_real_chat(monkeypatch):
     ag.set_chat_fn(lambda **kw: {"reply": "x"})
     ag.set_chat_fn(None)
     assert ag._chat_fn is None
+
+
+# --- color layer (Discord-style; TTY-gated) -----------------------------------
+
+
+def test_loop_colors_off_when_forced_off(fake_executor, loop_turns):
+    """set_color(False) → plain output: no ANSI, answers still printed."""
+    chat, _ = fake_chat_sequence(["plain answer."])
+    ag.set_chat_fn(chat)
+    try:
+        ag.set_color(False)
+        loop_turns("hello")
+        captured = io.StringIO()
+        with redirect_stdout(captured):
+            ag.run_loop("m", fake_executor)
+        out = captured.getvalue()
+    finally:
+        ag.set_chat_fn(None)
+        ag.set_color(None)
+    _PROMPTS.clear()
+    assert "\033[" not in out
+    assert "plain answer." in out
+
+
+def test_loop_colors_on_discord_palette(fake_executor, loop_turns):
+    """set_color(True) → blurple `you>` prompt, fuchsia answer, grey banner."""
+    chat, _ = fake_chat_sequence(["colored answer."])
+    ag.set_chat_fn(chat)
+    try:
+        ag.set_color(True)
+        loop_turns("hello")
+        captured = io.StringIO()
+        with redirect_stdout(captured):
+            ag.run_loop("m", fake_executor)
+        out = captured.getvalue()
+    finally:
+        ag.set_chat_fn(None)
+        ag.set_color(None)
+    assert any("\033[94m" in p for p in _PROMPTS)  # blurple `you>` prompt
+    assert "\033[95m" in out                        # fuchsia answer body
+    assert "\033[0m" in out
+    _PROMPTS.clear()
+
+
+def test_loop_refusal_painted_red_when_colored(fake_executor, loop_turns):
+    """§11 refusal → whole answer block red under colors."""
+    chat, _ = fake_chat_sequence([REFUSAL_SNIPPET + " (details)"])
+    ag.set_chat_fn(chat)
+    try:
+        ag.set_color(True)
+        loop_turns("please buy")
+        captured = io.StringIO()
+        with redirect_stdout(captured):
+            ag.run_loop("m", fake_executor)
+        out = captured.getvalue()
+    finally:
+        ag.set_chat_fn(None)
+        ag.set_color(None)
+    assert "\033[91m" in out
+    _PROMPTS.clear()
+
+
+def test_loop_json_mode_stays_plain_even_forced(fake_executor, loop_turns):
+    """--json output and prompt carry no ANSI even with colors forced on."""
+    chat, _ = fake_chat_sequence(["json answer."])
+    ag.set_chat_fn(chat)
+    try:
+        ag.set_color(True)
+        loop_turns("hi")
+        captured = io.StringIO()
+        with redirect_stdout(captured):
+            ag.run_loop("m", fake_executor, json_mode=True)
+        out = captured.getvalue()
+    finally:
+        ag.set_chat_fn(None)
+        ag.set_color(None)
+    assert "\033[" not in out
+    assert not any("\033[" in p for p in _PROMPTS)
+    line = next(ln for ln in out.splitlines() if ln.startswith("{"))
+    assert json.loads(line)["reply"]
+    _PROMPTS.clear()

@@ -1,9 +1,12 @@
 #!/usr/bin/env python
-"""Ollama chat CLI over the registered read-only tools (§4, §11, §12 S10).
+"""Read-only chat CLI over the registered tools (§4, §11, §12 S10).
+
+The user-facing chat window, named ``chat.py`` to keep it apart from the
+*fleet agents* (scheduled NEWS/MARK/SECTOR analysts under src/agents/):
+this script is a Q&A console, not an autonomous worker.
 
 Ported from the Kraken sibling ``agent.py`` shape (tool-rounds loop over
 explicitly-signed callables), adapted to SemiFin's §11 boundaries:
-
 - :data:`READ_ONLY_TOOLS` is the mandated whitelist; :func:`build_registry`
   asserts every executor into it — no order-like tool exists anywhere in
   this workspace (§11), and the CLI invents none.
@@ -64,6 +67,7 @@ __all__ = [
     "main",
     "make_ollama_transport",
     "set_chat_fn",
+    "set_color",
     "set_log_paths",
 ]
 
@@ -341,6 +345,62 @@ def build_registry(cfg: Any, conn: Any) -> Executor:
     return registry
 
 
+# --- color layer (Discord-like; TTY-gated) -----------------------------------
+
+# Discord palette: blurple=input prompt, fuchsia=assistant answer, red=error,
+# grey=banners/metadata. ANSI only — no external color dependency.
+_GREY = "\033[90m"
+_BLUE = "\033[94m"
+_MAGENTA = "\033[95m"
+_RED = "\033[91m"
+_RESET = "\033[0m"
+_BOLD = "\033[1m"
+
+
+def _color_enabled() -> bool:
+    """Colors only on a real TTY; --json (json_mode) and pytest stay plain."""
+    return sys.stdout.isatty() and not getattr(_parse_namespace, "json_mode", False)
+
+
+_parse_namespace = argparse.Namespace(json_mode=False)  # default before parse
+
+
+def _paint(text: str, code: str) -> str:
+    """Wrap ``text`` in ANSI ``code`` when colors are on; pass-through else."""
+    return f"{code}{text}{_RESET}" if _colors_active() else text
+
+
+def set_color(enabled: bool) -> None:
+    """Force colors on/off (tests and --json path); None restores auto-TTY."""
+    global _FORCE_COLOR  # noqa: PLW0603 — module injectable, test-only
+    _FORCE_COLOR = enabled
+
+
+_FORCE_COLOR: bool | None = None
+
+
+def _colors_active() -> bool:
+    if _FORCE_COLOR is not None:
+        return _FORCE_COLOR
+    return _color_enabled()
+
+
+def _you(text: str) -> str:
+    return _paint(text, _BLUE)
+
+
+def _agent(text: str) -> str:
+    return _paint(text, _MAGENTA)
+
+
+def _err(text: str) -> str:
+    return _paint(text, _RED)
+
+
+def _meta(text: str) -> str:
+    return _paint(text, _GREY)
+
+
 # --- CLI --------------------------------------------------------------------
 
 
@@ -376,11 +436,15 @@ def run_one(
     json_mode: bool = False,
 ) -> None:
     """One-shot turn, printed (kraken shape)."""
+    global _parse_namespace  # noqa: PLW0603 — color gate reads the flag
+    _parse_namespace = argparse.Namespace(json_mode=json_mode)
     out = chat_turn(model, question, executor)
     if json_mode:
         print(json.dumps({"reply": out}, ensure_ascii=False))
     else:
-        print(out)
+        print(_meta("─" * 60))
+        print(_agent(f"SemiFin ▸ {out}"))
+        print(_meta("─" * 60))
 
 
 def run_loop(
@@ -389,11 +453,14 @@ def run_loop(
     *,
     json_mode: bool = False,
 ) -> None:
-    """Interactive loop: `you>` prompt; quit/EOF/Ctrl-C exits cleanly."""
-    print("Interactive mode — type 'quit' to exit.")
+    """Interactive loop: blurple `you>` prompt, fuchsia replies (Discord-like)."""
+    global _parse_namespace  # noqa: PLW0603 — color gate reads the flag
+    _parse_namespace = argparse.Namespace(json_mode=json_mode)
+    print(_meta("Interactive mode — type 'quit' to exit.") if not json_mode
+          else "Interactive mode — type 'quit' to exit.")
     while True:
         try:
-            turn = input("you> ").strip()
+            turn = input(_you("you> ") if not json_mode else "you> ").strip()
         except (EOFError, KeyboardInterrupt):
             break
         if not turn or turn.lower() in ("quit", "exit"):
@@ -401,12 +468,16 @@ def run_loop(
         try:
             text = chat_turn(model, turn, executor)
         except Exception as exc:
-            print(f"agent> [error] {exc}")
+            print(_err(f"[error] {exc}"))
             continue
         if json_mode:
             print(json.dumps({"reply": text}, ensure_ascii=False))
         else:
-            print(f"agent> {text}")
+            refusal = text.lstrip().startswith("read-only workspace")
+            body = _err(text) if refusal else _agent(text)
+            print(_meta("─" * 60))
+            print(f"{_paint('SemiFin', _GREY)} {body}")
+            print(_meta("─" * 60))
 
 
 def main(argv: list[str] | None = None) -> int:

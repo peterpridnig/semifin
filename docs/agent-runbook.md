@@ -25,12 +25,12 @@ it may predate the 2026-12-25 yfinance socket-timeout fix — check
 
 ## 1. Starting
 
-**(a) Interactive research agent (chat, on-demand):**
+**(a) Interactive research chat (on-demand Q&A window over the read-only tools):**
 
 ```bash
-.venv/bin/python scripts/agent.py --loop               # interactive session; Ctrl-D / "quit" to exit
-.venv/bin/python scripts/agent.py "current quotes + why are INTC and AMS.SW moving?"   # one-shot
-.venv/bin/python scripts/agent.py --json "any news on MXL?"   # machine-readable (one reply per line)
+.venv/bin/python scripts/chat.py --loop               # interactive session; Ctrl-D / "quit" to exit
+.venv/bin/python scripts/chat.py "current quotes + why are INTC and AMS.SW moving?"   # one-shot
+.venv/bin/python scripts/chat.py --json "any news on MXL?"   # machine-readable (one reply per line)
 ```
 
 **(b) Supervisor (autonomous §5 loop — the "always-on" agent):** run inside `tmux` so it survives terminal exit:
@@ -154,13 +154,13 @@ tmux attach -t semifin            # re-attach to the running session
 
 ## 5. Agent.py as an entry point (talking TO the agent)
 
-Use `scripts/agent.py` if you want the LLM answer, not the DB state:
+Use `scripts/chat.py` if you want the LLM answer, not the DB state:
 
 ```bash
-.venv/bin/python scripts/agent.py --loop                          # chat with tool access
-.venv/bin/python scripts/agent.py --json "..." >> session.log     # capture answers to a file
-.venv/bin/python scripts/agent.py --db data/state.db "..."        # explicit DB path
-.venv/bin/python scripts/agent.py --cfg cfg.yaml "..."            # custom watchlist
+.venv/bin/python scripts/chat.py --loop                          # chat with tool access
+.venv/bin/python scripts/chat.py --json "..." >> session.log     # capture answers to a file
+.venv/bin/python scripts/chat.py --db data/state.db "..."        # explicit DB path
+.venv/bin/python scripts/chat.py --cfg cfg.yaml "..."            # custom watchlist
 ```
 
 The agent has 11 read-only tools (`list_watchlist`, `get_quote`, `get_history`,
@@ -171,7 +171,7 @@ order/configuration-edit requests by hardcoded guard before the model roundtrip
 
 ## 6. What can I ask the agent? — typical supervision & observation questions
 
-All of these are fair game for `scripts/agent.py` (one-shot or `--loop`) or for
+All of these are fair game for `scripts/chat.py` (one-shot or `--loop`) or for
 another agent following this runbook. They exercise the 11 read-only tools /
 DB state and cover the realistic observation space of a supervising user.
 The agent answers with grounded tool data, exact decimal money, and ends with
@@ -288,7 +288,7 @@ Decoding `status` correctly (two different questions):
 - **Is it alive *now*?** only provable by the process checks above; `paused: no` proves "not paused", nothing about the process being alive
 - Cadence expectation while live: `market-<SYMBOL>` every ≤30 min, `news`/`proposal` hourly, `sector` every 2 h, `scout` daily
 
-`scripts/agent.py` is a foreground command — it is running exactly while its
+`scripts/chat.py` is a foreground command — it is running exactly while its
 prompt (or `--loop`) is waiting; no separate liveness concept applies.
 
 ## 8. Gotchas / invariants
@@ -300,7 +300,7 @@ prompt (or `--loop`) is waiting; no separate liveness concept applies.
 - **First-run caveat**: fresh DBs start in full mode (`used=0/40` per hour);
   the shipped production DB runs the user-chosen `weekly15` preset
   (`used=0/6`). Market/news/sector agents hit the network (yfinance + news
-  feeds) on their first cycles; `agent.py` hits local ollama. Switch presets
+  feeds) on their first cycles; `chat.py` hits local ollama. Switch presets
   via `src.db.open(...)` + `apply_budget_preset` (see §9 recipes) or edit
   `config/watchlist.yaml` `budget_preset:`.
 - **Push to HAL is off by default**: briefs/proposals remain pull-only until you set `push_enabled: yes` (cfg `PUSH` or kv key). Fire discipline never depends on this flag.
@@ -356,7 +356,7 @@ import sqlite3
 c = sqlite3.connect('file:data/state.db?mode=ro', uri=True)
 print(*c.execute(\"SELECT ts, substr(json,1,120) FROM briefs WHERE kind='market' ORDER BY id DESC LIMIT 5\"), sep='\n')"
 
-The chat CLI (scripts/agent.py) does NOT read the briefs table — its
+The chat CLI (scripts/chat.py) does NOT read the briefs table — its
 tools are quote/news/depot only; run these recipes directly or via a
 read-only DB helper.
 
@@ -511,7 +511,7 @@ brief-vs-dead-letter joins) see **§9** and `docs/pull-howto.md`.
 
 | You want… | Reach for |
 |---|---|
-| Live quote / FX right now | `scripts/agent.py "quote for X"` — network fetch, no DB |
+| Live quote / FX right now | `scripts/chat.py "quote for X"` — network fetch, no DB |
 | Stored agent verdicts & their history | §10.5 recipes / §9 (briefs table) |
 | Proposal text & reasoning | `scripts/propose.py list\|show` or `results/proposals/*.md` |
 | "Is the system running?" | runbook §7 liveness one-liner (process, not DB) |

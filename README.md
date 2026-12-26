@@ -9,7 +9,7 @@ AI-facing rules live in [AGENTS.md](AGENTS.md) — read it first.
 
 ```bash
 # Interactive chat agent (read-only tools, proposals-only):
-.venv/bin/python scripts/agent.py --loop
+.venv/bin/python scripts/chat.py --loop
 
 # Autonomous supervisor loop (briefs + proposals on cadence):
 tmux new -s semifin '.venv/bin/python scripts/supervisor.py run'
@@ -27,7 +27,7 @@ Full operating manual: **[docs/agent-runbook.md](docs/agent-runbook.md)**
 |-------------|------------------------------------------|----------|
 | `docs/`     | broker/API research, strategy docs, agent runbook | tracked  |
 | `notes/`    | ideas, trade logs                        | tracked  |
-| `scripts/`  | experiments, utilities (`agent.py`, `supervisor.py`, `propose.py`) | tracked  |
+| `scripts/`  | experiments, utilities (`chat.py`, `supervisor.py`, `propose.py`) | tracked  |
 | `src/`      | reusable library code (agents, fleet, schemas, db, supervisor) | tracked  |
 | `skills/`   | market/news tool clients (guarded, rate-limited)   | tracked  |
 | `tests/`    | pytest suite (554 green as of 2026-12-25) | tracked  |

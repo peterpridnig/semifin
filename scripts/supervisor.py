@@ -18,7 +18,7 @@ deterministic). ``status``/``watchlist`` are read-only introspection.
 ``pause``/``resume`` flip the kv ``paused`` switch — a paused loop stays
 alive but does nothing.
 
-No orders anywhere; LLM transports come from scripts.agent (§6.2 tiers);
+No orders anywhere; LLM transports come from scripts.chat (§6.2 tiers);
 config is read-only; DB writes are the runtime bookkeeping tables only.
 """
 
@@ -124,7 +124,7 @@ def market_tools_for():  # pragma: no cover — live §11-pinned tool wiring
 
 def build(conn, cfg_path: str | None) -> Supervisor:  # pragma: no cover — live
     """Production supervisor: real fleet + ollama transports (§6.2)."""
-    from scripts.agent import make_ollama_transport
+    from scripts.chat import make_ollama_transport
 
     tools_for = market_tools_for()
     ollama = make_ollama_transport()

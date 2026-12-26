@@ -75,7 +75,7 @@ Disjointness is what makes lanes safe. "→" = in-lane sequence.
 | | `depot-risk` | S08c (`depot.py`, `risk.py`, configs) | tools lane, agent lane | S08c (+LLM-proofness tests) |
 | | `agent-core` | base agent + `llm.py` transport → S07 fleet → S08 news agent → S08b sector → S08d depot_client | tools, depot lanes | S07 (fake-LLM 4-brief wave), S08, S08b, S08d |
 | **C** | `builder` | S09 builder+renderer | scout lane, client lane | S09 e2e |
-| | `clients` | S10 agent.py → S11 openpaw push | builder, scout | S10, S11 (fake client) |
+| | `clients` | S10 chat.py → S11 openpaw push | builder, scout | S10, S11 (fake client) |
 | | `scout` | S10b screener → S10c scout agent | builder, client | S10b, S10c |
 | **D** | `orchestration` | S12 supervisor → S12b hot-reload | tracker lane | S12 (freeze/ladder/pause), S12b integration |
 | | `tracker` | S13 propose CLI (needs S09) | supervisor lane | S13 |

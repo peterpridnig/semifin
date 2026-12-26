@@ -114,7 +114,7 @@ its outcome is recorded by the supervisor side task.
 
 ## 7. One-shot paths — `scripts/`
 
-- `agent.py` — manual one-shot/`--loop` chat over the same registry +
+- `chat.py` — manual one-shot/`--loop` chat over the same registry +
   transport (no supervisor; same guard/budget rules).
 - `propose.py` — single proposal pass reusing the builder core (deterministic
   floor when `pause` is set).

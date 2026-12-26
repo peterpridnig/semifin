@@ -22,7 +22,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S08d | `depot_client.py` read-only context | gate✓ 343 review✓ | lane/agents · ☑ | f334105 (merged) |
 | S08b | Sector analyst agent | gate✓ 357 review✓ (fx-rate nit) | lane/agents-sector · ☑ | 344e2d5 (merged 580b76a) |
 | S09 | Merge barrier + proposal builder | gate✓ review✓ (F1/F3 fixed) | lane/builder · ☑ | 0edd3a8 / merged 78337b5 |
-| S10 | `scripts/agent.py` CLI | gate✓ 436 review✓ (low nits) | lane/clients2 · ☑ | d21e913 (merged) |
+| S10 | `scripts/chat.py` CLI | gate✓ 436 review✓ (low nits) | lane/clients2 · ☑ | d21e913 (merged) |
 | S11 | OpenPaw push hop | gate✓ review✓ (F2 fixed) | lane/clients · ☑ | 861666e / merged 3cc20f6 |
 | S10b | `screen_candidates()` tool | gate✓ review✓ | lane/scout · ☑ | 571537a / merged c8b1cf8 |
 | S10c | Scout agent + CandidateBrief | gate✓ 444 review✓ | lane/scout2 · ☑ | 807410d (merged) |
@@ -75,7 +75,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 
 - 2026-12-23 22:30 — B2 code review: all three merge-safe (29/29 sub-tests pass; no float money, guard-first verified, mirror=False verified, no extra db writes). Nits deferred to post-M3 cleanup: dead `except BudgetCutError` clauses in run_brief_async, hardcoded model ids bypass models.tierA/tierB, empty-string fx rows in sector prompt, ToolCallLogger fd per call.
 
-- 2026-12-23 — S10 done on lane/clients2: `scripts/agent.py` one-shot + --loop
+- 2026-12-23 — S10 done on lane/clients2: `scripts/chat.py` one-shot + --loop
   chat CLI over the 11 registered read-only tools (market/news/depot/
   screener), §11 guard refuses order-like text and unregistered tool names
   before any model/tool run (verbatim refusal, turn stays alive); ollama
@@ -187,3 +187,16 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   example); shipped-yaml test is structural-only; supervisor/propose
   sizing tests pin `DEPOT_PATH` to the fixture. Gate: 575 tests + ruff
   green.
+- 2026-12-26 — scripts/agent.py → scripts/chat.py rename (user request:
+  "agent" collided with the fleet agents NEWS/MARK/SECTOR; this script is
+  the interactive Q&A chat window, not an autonomous worker). One real
+  importer updated (supervisor.py make_ollama_transport import); tests
+  moved/renamed to test_chat_cli.py; docs (README, runbook, runtime/
+  workforce plan, full-proposal §883 + tool-dispatch diagram) updated;
+  tasks.md line for commit 8c8f6d9 kept verbatim as history. Plus: chat
+  got a Discord-style color layer (§12 S10 n/a — presentation only):
+  blurple `you>` prompt = what you type, fuchsia answer block, RED for
+  §11 refusals/errors, grey banners/dividers. Gate: TTY-gated — colors
+  auto-off under pipes/pytest/CI, --json stays plain even forced
+  (machine-parse contract kept); set_color() test seam. 4 new tests
+  (colors-off, palette-on, refusal-red, json-plain); suite 579.

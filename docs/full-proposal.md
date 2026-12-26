@@ -84,7 +84,7 @@ are pull-only via the DB HOWTO (§5.3).
 Ollama model (glm-5.3-flash:cloud, via ollama.com)
       │  decides which tool to call
       ▼
-agent.py / supervisor (tool dispatcher — pattern reused from kraken)
+chat.py / supervisor (tool dispatcher — pattern reused from kraken)
       │  validates args, enforces tool budget
       ▼
 Watchlist guard (config/watchlist.yaml — user-owned, easy to extend)
@@ -880,7 +880,7 @@ Notes:
 │       ├── sector_analyst.py
 │       └── scout.py           # daily candidate hunt (max 1×/day, kv-throttled)
 ├── scripts/
-│   ├── agent.py               # one-shot / chat CLI over the registered tools
+│   ├── chat.py                # one-shot / chat CLI over the registered tools
 │   ├── propose.py             # on-demand proposal for one or all watchlist stocks
 │   ├── openpaw_chat.py        # kept from kraken (manual interactive use)
 │   └── openpaw_send.py        # proposal push hop §5.2 (auto) + manual one-shot send
@@ -1031,7 +1031,7 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
   `capital_pct` with the `depot:stale` flag. *Done:* fake-brief end-to-end → exactly one proposal file per
   non-HOLD symbol; stale-brief skip; HOLD-only cycle emits one-liner only;
   budget-exhausted cycle still emits deterministic-floor proposals.
-- ☐ **[S10] `scripts/agent.py` CLI** (~3h) — one-shot + `--loop` chat over
+- ☐ **[S10] `scripts/chat.py` CLI** (~3h) — one-shot + `--loop` chat over
   the registered read-only tools; refuses anything order-like with a clear
   message. *Done:* refusal + normal tool flows verified.
 - ☐ **[S11] OpenPaw clients** (~2h) — port `openpaw_chat.py` /
