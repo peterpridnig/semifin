@@ -33,11 +33,32 @@ it may predate the 2026-12-25 yfinance socket-timeout fix — check
 .venv/bin/python scripts/chat.py --json "any news on MXL?"   # machine-readable (one reply per line)
 ```
 
-**(b) Supervisor (autonomous §5 loop — the "always-on" agent):** run inside `tmux` so it survives terminal exit:
+**(b) Supervisor (autonomous §5 loop — the "always-on" agent):** the
+production host is a systemd **user** service (`S18`, installed via
+`deploy/install-on-mini.sh`, unit `~/.config/systemd/user/semifin.service`,
+`Restart=on-failure` + the DB-backed instance lock). The tmux path below
+remains the manual fallback:
 
 ```bash
 tmux new -s semifin '.venv/bin/python scripts/supervisor.py run'     # start + attach
 # detach: Ctrl-b d   (loop keeps running)
+```
+
+**Service cutover (supervised, do each step and verify):**
+
+```bash
+bash deploy/install-on-mini.sh          # once: copy unit + daemon-reload (never enables)
+tmux kill-session -t semifin            # 1) stop the tmux loop
+systemctl --user enable --now semifin   # 2) start the service
+systemctl --user is-active semifin      # 3) expect: active
+.venv/bin/python scripts/supervisor.py status | grep heartbeats   # 4) stamps advance
+# 5) kill test: systemctl --user kill --signal=SIGKILL semifin
+#    → within RestartSec=30 the loop must be active again (is-active + fresh PIDs)
+```
+
+The supervisor itself refuses a second concurrent `run` (exit 2,
+`instance_lock_ts` in the DB, renewed every 60 s, stale >180 s = takeover)
+— a service start beside a forgotten tmux loop cannot double-run.
 
 # One-off cycles without the loop (useful for testing / demos):
 .venv/bin/python scripts/supervisor.py run-once market    # one market wave (all roster symbols)
@@ -258,15 +279,17 @@ The agent answers with grounded tool data, exact decimal money, and ends with
 One-liner — print `RUNNING` / `NOT RUNNING` explicitly:
 
 ```bash
-tmux has-session -t semifin 2>/dev/null \
-  && pgrep -f "supervisor.py run" >/dev/null \
-  && { echo "RUNNING"; } \
-  || { echo "NOT RUNNING"; false; }
+systemctl --user is-active --quiet semifin 2>/dev/null \
+  && { echo "RUNNING (service)"; } \
+  || { tmux has-session -t semifin 2>/dev/null \
+       && pgrep -f "supervisor.py run" >/dev/null \
+       && { echo "RUNNING (tmux)"; } \
+       || { echo "NOT RUNNING"; false; } ; }
 ```
 
-Exit code carries the same verdict for scripts/agents: `0` = running, `1` =
-not running (the trailing `false` makes the ||-branch fail on purpose —
-without it the final echo would mask the verdict with rc 0).
+Exit code carries the same verdict for scripts/agents. S18: the service
+path is checked first (production); the tmux+pgrep branch is the fallback
+hosting path.
 
 Why this and not just `status`:
 
