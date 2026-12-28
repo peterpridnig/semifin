@@ -336,12 +336,16 @@ def test_row_id_rebuilds_markdown_from_payload_when_file_missing(
     assert all(m in html for m in proposal_html.SECTION_MARKERS.values())
 
 
-def test_row_id_missing_row_or_db_renders_none(tmp_path: Path):
+def test_row_id_missing_row_or_db_renders_none(tmp_path: Path, monkeypatch):
     empty_db = tmp_path / "empty.db"
     conn = open_db(empty_db)
     conn.close()
     assert proposal_html._markdown_from_row(99, empty_db) is None
     assert proposal_html._markdown_from_row(1, tmp_path / "absent.db") is None
+    # Default-DB wiring: pin default_path at a missing file so the None
+    # branch holds regardless of the live checkout's data/state.db or
+    # results/proposals (both are real, git-ignored, on the deploy box).
+    monkeypatch.setattr(proposal_html, "default_path", lambda: tmp_path / "absent.db")
     assert proposal_html._markdown_from_row(1, None) is None  # default path
 
 
