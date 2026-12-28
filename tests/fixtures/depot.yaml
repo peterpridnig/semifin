@@ -4,7 +4,7 @@
 # config/depot.yaml is user-owned and changes after every trade, so tests
 # must never read its values.
 as_of: 2026-12-20
-freshness_days: 7
+freshness_days: 365  # validator max: keeps fixture never-stale in tests (staleness has its own tests)
 
 currency: EUR
 

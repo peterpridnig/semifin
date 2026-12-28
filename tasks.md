@@ -34,6 +34,9 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S16 | Digest HTML generator + HAL skill §5 | ☐ | lane/s16-digest | — |
 | S17 | Proposal publish flow v2 envelope | ☐ | lane/s17-push | — |
 | S18 | Service runtime (mini-only) + instance lock | ☐ | lane/s18-service | — |
+| S19 | CI gate + `scripts/gate.sh` (ruff+pytest once; mini smoke-only) | ☐ | master (small) | — |
+| S20 | CET clock for user-facing reports (storage stays UTC) | ☐ | master (small) | — |
+| S21 | LEVEL naming contract: pin `support_1`/`resistance_1` in MARK prompt + derive fallback | ☐ | master (small) | — |
 
 ## Log
 
@@ -200,3 +203,52 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   auto-off under pipes/pytest/CI, --json stays plain even forced
   (machine-parse contract kept); set_color() test seam. 4 new tests
   (colors-off, palette-on, refusal-red, json-plain); suite 579.
+- 2026-12-26 — S19 added to board (user request): CI gate via GitHub
+  Actions + `scripts/gate.sh` (ruff + pytest in one runner entrypoint).
+  Motivation: drop the double testing ritual — gate runs once (locally
+  or CI) on push; a green commit on mini then only needs `git pull` +
+  smoke (import + chat subset), not a full 579-test re-run. Effort
+  ~30–45 min, zero ollama impact (suite is fully mocked). Sequencing:
+  behind Stage F (S16→S17→S18); can slot in as a spare/parallel small
+  step on any lane-free window.
+- 2026-12-27 — S20 added to board (user request, ~02:00 CET chat): all
+  user-facing reports (emails, digests, proposal files, chat answers,
+  `propose.py list/show` output) shall render timestamps in **CET/CEST**
+  (Europe/Berlin), not UTC. **Storage and internal contracts stay UTC**
+  (ISO-8601 `Z` strings in state.db, candle stores, brief/proposal
+  payloads — §7.1 schema untouched): conversion happens only in the
+  display layer (a `*_local()` helper over `ZoneInfo("Europe/Berlin")`
+  per renderer; DST-handling via zoneinfo, NO fixed +1 offset — R7's
+  fixed CET window is unaffected and keeps its documented meaning).
+  Scope: proposal_render.py, propose.py list/show/e-mail body,
+  digest/débrief HTML, chat.py answer formatting, heartbeat/status
+  views. Tests pin a CET conversion case (winter +1, summer +2) per
+  renderer touched. Zero data migration; production brief/proposal
+  rows keep UTC stamps so wave dedupe/freshness math stays exact.
+- 2026-12-27 — S21 added to board (user asked "why do only IFX proposals
+  show up" → diagnosis): **only IFX.DE ever reaches the proposal table**
+  because the other symbols' MARK briefs name their level keys
+  inconsistently. Two stacked causes proven by replicating the builder
+  (`score_symbol` + `derive_levels`) on mini's newest briefs:
+  (a) MXL +0.128 and INTC −0.097 legitimately miss the 0.15 BUY band
+  (normal chance), but (b) **AMS.SW scored +0.253 — highest-in-roster
+  market bias +0.55 — and was demoted to HOLD by the "no-levels" floor**
+  because its brief used bare `support`/`resistance` keys while
+  `derive_levels` only reads the schema's numbered contract keys
+  `support_1`/`resistance_1` (schemas.py docstring "e.g. support_1 /
+  resistance_1"). Level-key naming flips between numbered, bare and
+  descriptive (range_high, recent_high, …) across ALL symbols and
+  cycles — the MARK prompt never pins the naming, so any symbol can be
+  silently dropped at a barrier. Fix plan (small step, root cause
+  first): pin the numbered key names in the fleet.py MARK prompt
+  ("levels dict must use keys support_1, support_2, resistance_1,
+  resistance_2, last_close" + no invented descriptive keys) and add a
+  degrade-tolerant fallback in `derive_levels` that maps bare
+  `support`/`resistance` to `support_1`/`resistance_1` (plus a
+  visibility flag "action-lost: no-levels-while-BUY" so demotions
+  surface in the digest instead of passing silently). Tests: prompt
+  contract test, derive fallback test, an end-to-end "AMS.SW BUY with
+  bare keys survives" regression. Evidence: mini state.db 2026-12-27
+  13:15 briefs — AMS.SW levels ['last_close','range_low','resistance',
+  'support'] vs IFX.DE numbered; replication output BUY→HOLD for
+  AMS.SW, MXL/INTC below-band.
