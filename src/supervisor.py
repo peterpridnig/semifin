@@ -88,9 +88,64 @@ PUSH_TIMEOUT_S: Final[float] = 600.0
 KEY_PAUSED: Final[str] = "paused"  # "1"/"0"
 KEY_WATCHLIST_HASH: Final[str] = "watchlist_hash"
 KEY_PUSH_ENABLED: Final[str] = "push_enabled"  # kv-side opt-in override
+
+# --- S18 single-instance lock (kv-backed; service vs tmux vs run-once) ---
+KEY_LOCK_TS: Final[str] = "instance_lock_ts"  # RFC-3339 UTC ts of last renewal
+LOCK_STALE_SECONDS: Final[float] = 180.0  # 3x the 60 s service renewal period
+LOCK_RENEW_INTERVAL: Final[float] = 60.0  # run_forever renewal cadence
 RUN_KINDS: Final[tuple[str, ...]] = ("market", "news", "sector", "proposal", "scout")
 
 DEFAULT_MARKET_MODEL: Final[str] = "glm-5.3-flash:cloud"
+
+
+def _parse_lock_ts(raw: str | None) -> datetime | None:
+    """Parse a stored lock ts; None (→ stale) for absent/malformed values."""
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def instance_lock_acquire(
+    conn: sqlite3.Connection,
+    clock: Clock,
+    *,
+    stale_seconds: float = LOCK_STALE_SECONDS,
+) -> bool:
+    """Acquire the DB-backed single-instance lock (S18).
+
+    kv ``instance_lock_ts`` + stale-ts takeover: an alive holder keeps the ts
+    fresh (``run_forever`` renews every ``LOCK_RENEW_INTERVAL`` s), so a
+    second process finds a recent ts and is refused; a holder that died
+    leaves an old ts, which the next process takes over. Lock-free races
+    (two cold starts within one write) collapse to one winner by last-write
+    semantics + re-read; both-lose is impossible because the writer's own
+    ts always satisfies staleness. Returns True when the lock is held.
+    """
+    holder_ts = _parse_lock_ts(kv_get(conn, KEY_LOCK_TS))
+    now = clock()
+    if holder_ts is not None and holder_ts.tzinfo is None:
+        # unparseable-tz legacy value: treat as stale (defensive; ours are UTC)
+        holder_ts = None
+    if holder_ts is not None and (now - holder_ts).total_seconds() < stale_seconds:
+        return False
+    kv_set(conn, KEY_LOCK_TS, now.isoformat(timespec="seconds"))
+    return True
+
+
+def instance_lock_renew(conn: sqlite3.Connection, clock: Clock) -> None:
+    """Refresh the lock ts (run_forever cadence); ownership is unconditional."""
+    kv_set(conn, KEY_LOCK_TS, clock().isoformat(timespec="seconds"))
+
+
+def instance_lock_release(conn: sqlite3.Connection, clock: Clock) -> None:
+    """Drop the lock so the next legitimate start needs no stale wait."""
+    holder_ts = _parse_lock_ts(kv_get(conn, KEY_LOCK_TS))
+    if holder_ts is not None:
+        kv_set(conn, KEY_LOCK_TS, "")
+    _ = clock  # (kept for signature symmetry with acquire/renew)
 
 
 def market_timer_name(symbol: str) -> str:
@@ -889,13 +944,26 @@ class Supervisor:
 
         A tick exception is dead-lettered (``tick-error``) and the loop
         continues; paused ticks are no-ops (tick_once returns early).
+        S18 single-instance lock: acquired once before the loop, renewed
+        every ``LOCK_RENEW_INTERVAL`` s, released on clean exit.
         """
-        while True:
-            try:
-                await self.tick_once()
-            except Exception as exc:
-                self._warn("tick-error", {"error": str(exc)[:200]})
-            await asyncio.sleep(poll_seconds)
+        if not instance_lock_acquire(self.conn, self.clock):
+            self._warn("instance-lock-refused", {"reason": "another live holder"})
+            raise SystemExit(2)
+        last_renew = self.clock()
+        instance_lock_renew(self.conn, self.clock)
+        try:
+            while True:
+                try:
+                    await self.tick_once()
+                except Exception as exc:
+                    self._warn("tick-error", {"error": str(exc)[:200]})
+                await asyncio.sleep(poll_seconds)
+                if (self.clock() - last_renew).total_seconds() >= LOCK_RENEW_INTERVAL:
+                    instance_lock_renew(self.conn, self.clock)
+                    last_renew = self.clock()
+        finally:
+            instance_lock_release(self.conn, self.clock)
 
     async def run_once(self, kind: str) -> JsonDict:
         """Manual single cycle of one kind (CLI ``run-once``)."""

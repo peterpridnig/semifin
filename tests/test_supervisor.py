@@ -12,11 +12,13 @@ rows that must survive a symbol retirement.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import importlib.util
 import os
 import sqlite3
 import sys
+import tempfile
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,6 +41,7 @@ from src.db import open as open_db
 from src.depot import DEPOT_PATH  # noqa: F401 — patched below / contract pin
 from src.supervisor import (
     ALLOWED_MISSES,
+    KEY_LOCK_TS,
     KEY_PAUSED,
     KEY_PUSH_ENABLED,
     KEY_WATCHLIST_HASH,
@@ -49,6 +52,9 @@ from src.supervisor import (
     SupervisorWire,
     TimerTable,
     consume_budget,
+    instance_lock_acquire,
+    instance_lock_release,
+    instance_lock_renew,
     market_timer_name,
 )
 from tests.test_decision import _load_propose, _seed_briefs
@@ -733,6 +739,14 @@ def tmp_cfg_path(tmp_path: Path) -> Path:
     return cfg_path
 
 
+def tmp_cfg_factory(conn: sqlite3.Connection) -> Path:
+    """A tmp watchlist yaml for the S18 run_forever tests (no tmp_path here)."""
+    td = tempfile.mkdtemp(prefix="s18-cfg-")
+    cfg_path = Path(td) / "watchlist.yaml"
+    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
+    return cfg_path
+
+
 # --------------------------------------------------------------------------- #
 # CLI: status / watchlist / pause / resume                                     #
 # --------------------------------------------------------------------------- #
@@ -933,3 +947,108 @@ def test_cli_status_read_only_no_kv_write(
     after = dict(conn.execute("SELECT key, value FROM kv").fetchall())
     conn.close()
     assert before == after  # watchlist_hash mirror did not appear
+
+
+# --------------------------------------------------------------------------- #
+# S18: DB-backed single-instance lock (service vs tmux vs run-once)          #
+# --------------------------------------------------------------------------- #
+
+
+def _iso(dt: datetime) -> str:
+    return dt.isoformat(timespec="seconds")
+
+
+def test_instance_lock_acquire_and_alive_refusal() -> None:
+    """A fresh ts is held; a competing process with a fresh ts is refused."""
+    conn = open_db(":memory:")
+    clock = _Clock(T0)
+    assert instance_lock_acquire(conn, clock) is True
+    # the very next start (any sub-stale delay) is refused
+    clock.advance(10.0)
+    assert instance_lock_acquire(conn, clock) is False
+    assert kv_get(conn, KEY_LOCK_TS) == _iso(T0)  # refused start wrote nothing
+    conn.close()
+
+
+def test_instance_lock_stale_holder_takeover() -> None:
+    """A holder that stopped renewing beyond the stale window is taken over."""
+    conn = open_db(":memory:")
+    clock = _Clock(T0)
+    assert instance_lock_acquire(conn, clock) is True
+    # a SECOND process at T0+301 (ts far beyond stale): old holder looks dead
+    clock2 = _Clock(T0 + timedelta(seconds=301))
+    assert instance_lock_acquire(conn, clock2) is True
+    assert kv_get(conn, KEY_LOCK_TS) == _iso(T0 + timedelta(seconds=301))
+    conn.close()
+
+
+def test_instance_lock_malformed_ts_treated_stale() -> None:
+    """A missing or garbage lock value never wedges the door shut."""
+    conn = open_db(":memory:")
+    kv_set(conn, KEY_LOCK_TS, "not-a-date")
+    assert instance_lock_acquire(conn, _Clock(T0)) is True
+    kv_set(conn, KEY_LOCK_TS, "")
+    assert instance_lock_acquire(conn, _Clock(T0)) is True
+    conn.close()
+
+
+def test_instance_lock_naive_ts_treated_stale() -> None:
+    """A tz-naive stored ts (legacy/defensive) is rejected, not adopted."""
+    conn = open_db(":memory:")
+    # naive ts that would otherwise look fresh: written by hand
+    kv_set(conn, KEY_LOCK_TS, T0.replace(tzinfo=None).isoformat(timespec="seconds"))
+    # naive input is unparseable as aware → treated stale → take over
+    assert instance_lock_acquire(conn, _Clock(T0)) is True
+    conn.close()
+
+
+def test_instance_lock_renew_and_release() -> None:
+    """Renew refreshes the ts; release clears it so the next start is free."""
+    conn = open_db(":memory:")
+    clock = _Clock(T0)
+    assert instance_lock_acquire(conn, clock) is True
+    clock.advance(120.0)
+    instance_lock_renew(conn, clock)
+    assert kv_get(conn, KEY_LOCK_TS) == _iso(T0 + timedelta(seconds=120))
+    instance_lock_release(conn, clock)
+    assert kv_get(conn, KEY_LOCK_TS, None) in ("", None)
+    # after release, a fresh acquire wins immediately
+    assert instance_lock_acquire(conn, clock) is True
+    conn.close()
+
+
+def test_run_forever_refuses_when_lock_held() -> None:
+    """A supervisor starting beside an alive holder exits(2) and does not tick."""
+    conn = open_db(":memory:")
+    clock = _Clock(T0)
+    # pre-hold the lock with a fresh ts (as a live service would have)
+    assert instance_lock_acquire(conn, clock) is True
+    state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
+    cfg_path = tmp_cfg_factory(conn)
+    sup = _make_supervisor(conn, cfg_path, wire=_wire(state, ["IFX.DE"]), clock=clock)
+    with pytest.raises(SystemExit) as excinfo:
+        asyncio.run(sup.run_forever(poll_seconds=0.01))
+    assert excinfo.value.code == 2
+    assert state["waves"] == []  # never ticked
+    rows = dead_letter_list(conn, limit=5)
+    assert any("instance-lock-refused" in str(row["reason"]) for row in rows)
+
+
+def test_run_forever_releases_lock_on_clean_exit() -> None:
+    """run_forever holds the lock while looping and releases in `finally`."""
+    conn = open_db(":memory:")
+    clock = _Clock(T0)
+    cfg_path = tmp_cfg_factory(conn)
+    sup = _make_supervisor(conn, cfg_path, clock=clock)
+
+    async def _run_two_ticks() -> None:
+        task = asyncio.create_task(sup.run_forever(poll_seconds=0.01))
+        await asyncio.sleep(0.05)  # entry + a couple of ticks
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    asyncio.run(_run_two_ticks())
+    assert kv_get(conn, KEY_LOCK_TS, None) in ("", None)
+    # released in `finally` → the next legitimate start needs no stale wait
+    assert instance_lock_acquire(conn, clock) is True

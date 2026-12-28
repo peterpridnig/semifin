@@ -46,12 +46,14 @@ from src.db import open as open_db
 from src.display_time import ts_local
 from src.fleet import MarketFleet
 from src.supervisor import (
+    KEY_LOCK_TS,
     KEY_PAUSED,
     KEY_PUSH_ENABLED,
     KEY_WATCHLIST_HASH,
     RUN_KINDS,
     Supervisor,
     SupervisorWire,
+    instance_lock_acquire,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -195,6 +197,21 @@ def _open_ro(db_path: str | None) -> sqlite3.Connection | None:
     return conn
 
 
+def _run_locked(conn: sqlite3.Connection, args: argparse.Namespace) -> int | None:
+    """S18 single-instance gate for the ``run`` command (None → proceed)."""
+    sup = build(conn, args.cfg)
+    if instance_lock_acquire(sup.conn, sup.clock):
+        return None
+    holder = ts_local(kv_get(conn, KEY_LOCK_TS) or "") or kv_get(conn, KEY_LOCK_TS, "")
+    print(
+        "refusing to start: another supervisor holds the "
+        f"instance lock (ts {holder}); stop it first "
+        "(tmux semifin / systemctl --user stop semifin).",
+        file=sys.stderr,
+    )
+    return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.cmd == "pause":
@@ -216,9 +233,12 @@ def main(argv: list[str] | None = None) -> int:
     conn = _open(args.db)
     try:
         if args.cmd == "run":
-            sup = build(conn, args.cfg)
-            asyncio.run(sup.run_forever(poll_seconds=args.poll))
-            return 0
+            rc = _run_locked(conn, args)
+            if rc is None:
+                sup = build(conn, args.cfg)
+                asyncio.run(sup.run_forever(poll_seconds=args.poll))
+                rc = 0
+            return rc
         # run-once
         sup = build(conn, args.cfg)
         if args.kind == "proposal" and args.force_stale:

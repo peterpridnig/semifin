@@ -1,0 +1,18 @@
+[Unit]
+Description=SemiFin supervisor loop (proposals only; no broker access)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/semifin/.venv/bin/python %h/semifin/scripts/supervisor.py run --poll 30
+Restart=on-failure
+RestartSec=30
+# S18: the DB-backed instance lock inside the supervisor itself refuses a
+# second live holder (tmux next to the service), so Restart= can never
+# double-start the loop against a surviving process.
+StandardOutput=append:%h/semifin/data/service.log
+StandardError=append:%h/semifin/data/service.log
+
+[Install]
+WantedBy=default.target
