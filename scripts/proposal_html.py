@@ -1,0 +1,687 @@
+#!/usr/bin/env python3
+"""Proposal markdown → standalone HTML explainer page (Stage F [S17]).
+
+One rendered proposal markdown file (``results/proposals/YYYY-MM-DD-
+<SYMBOL>.md``, written by S09/S13) becomes a beautified, self-contained
+explainer page: proposal facts at the top, clearly-labelled arithmetic
+derivations built **only from the proposal's own numbers**, and the verbatim
+proposal markdown preserved inside a collapsed ``<details>`` section as the
+durable primary record. A baked-in disclaimer footer closes the page.
+
+Publishing (S17 link-only flow): HAL publishes the page under the stable pub
+filename :func:`pub_name` (``semifin-proposal-<date>-<SYMBOL>.html``),
+per day + symbol — regenerate same day ⇒ the same name ⇒ overwrite stays
+idempotent and old links stay live. The proposal record itself moves to the
+hub; e-mail carries **only the link** (v2 envelope in ``scripts/
+openpaw_send.py``; the markdown-verbatim v1 behaviour stays as HAL's
+mandatory degraded fallback).
+
+Deterministic derivation boundary (§8/§12): every shown formula is assembled
+from the markdown's own numbers (levels, size_hint, score) with
+:mod:`decimal` arithmetic — never recomputed from market data — and each
+table carries a "derived from the proposal's own numbers" label. No LLM
+call, no network, no decision; a missing number renders "n/a" and its
+descendants drop out (label + "n/a — the proposal states no …" note).
+``confidence`` is a percentage conversion of the proposal's own value only.
+
+Usage::
+
+    .venv/bin/python scripts/proposal_html.py results/proposals/2026-12-25-IFX.DE.md
+    .venv/bin/python scripts/proposal_html.py --row-id 3           # DB read, mode=ro
+    .venv/bin/python scripts/proposal_html.py --file a.md --out /tmp/p.html
+
+Output default ``<tempdir>/semifin-proposal-<date>-<SYMBOL>.html`` (the
+stable pub name), ``--out`` override. DB reads open the state DB
+``sqlite3 'file:...?mode=ro'`` URI-style — read-only, never created (see
+scripts/supervisor.py `_open_ro`). Timestamps render verbatim (CET
+conversion is S20's job, not this file's).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sqlite3
+import sys
+import tempfile
+from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal, InvalidOperation
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts.styles import BASE_CSS, escape_html, page_shell
+from src.db import default_path
+
+__all__ = [
+    "DATA_LABEL",
+    "SECTION_MARKERS",
+    "ParsedProposal",
+    "derive_metrics",
+    "parse_proposal_markdown",
+    "proposal_pub_name",
+    "pub_name",
+    "render_html",
+]
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# §8.2 — the exact gate-section header the S08/S09 renderer writes (`render`
+# in src/proposal_render.py); verbatim text, used by publish verification.
+GATE_SECTION_HEADER = "Depot & risk"
+
+#: Stable section markers for publish verification: HAL's publish check (and
+#: the §12 [S17] done-verification) greps a published page for these strings
+#: and accepts the page only when every marker is present once. Each is a
+#: hidden (empty, data-attribute) element rendered unconditionally — page
+#: layout never changes, machine verification stays deterministic.
+SECTION_MARKERS: dict[str, str] = {
+    "proposal-facts": '<div data-semifin-marker="proposal-facts"></div>',
+    "derivations": '<div data-semifin-marker="derivations"></div>',
+    "disclaimer": '<div data-semifin-marker="disclaimer"></div>',
+    "verbatim-proposal": '<div data-semifin-marker="verbatim-proposal"></div>',
+}
+
+#: Fixed §12 wording every derivation table is introduced with.
+#: Fixed §12 wording every derivation table is introduced with (plain ASCII:
+#: the constant is also grepped verbatim by publish verification).
+DATA_LABEL = "derived from the proposal's own numbers - nothing recomputed"
+
+# §12 [S17] subject format for the link mail (envelope contract, exact).
+SUBJECT_TEMPLATE = "SemiFin proposal {symbol} ready · {date}"
+
+# --- markdown shaping ----------------------------------------------------------
+
+_ID_LINE_RE = re.compile(r"PROPOSAL-ID:\s*(\S+)", re.MULTILINE)
+_SYMBOL_LINE_RE = re.compile(r"#\s*Proposal\s+(\S+)\s+—\s+(?P<ts>\S+)")
+_TABLE_ROW_RE = re.compile(r"^\|\s*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*$")
+_GATE_ROW_RE = re.compile(
+    r"^\s*-\s*(?P<rule>[A-Z]+[0-9KSb]*)\s+\[(?P<rule_action>[a-z A-Z]+)\]\s+"
+    r"\((?P<ok>[a-zA-Z]+)\)\s+(?P<msg>.*)$"
+)
+_ACTION_LINE_RE = re.compile(
+    r"\*\*Action:\*\*\s*(?P<action>\S+)\s*·\s*score\s*(?P<score>\S+)"
+    r"\s*·\s*confidence\s*(?P<conf>\S+)"
+)
+
+
+# §11 money-strict coercion (mirrors src.risk.parse_level): float/bool/NaN
+# never become a number inside the derivation chain.
+def _dec(value: object) -> Decimal | None:
+    if isinstance(value, (bool, float)):
+        return None
+    if isinstance(value, (str, int, Decimal)):
+        try:
+            d = Decimal(str(value).strip())
+        except InvalidOperation:
+            return None
+        if d.is_finite():
+            return d
+    return None
+
+
+def _md_table(md: str, header: str) -> list[tuple[str, str]]:
+    """Rows of the markdown table whose header's first cell is ``header``."""
+    rows: list[tuple[str, str]] = []
+    lines = md.splitlines()
+    for i, line in enumerate(lines):
+        if not line.strip().lower().startswith(f"| {header.lower()}"):
+            continue
+        for row in lines[i + 2 :]:  # skip the | --- | separator line
+            m = _TABLE_ROW_RE.match(row.strip())
+            if m is None:
+                break
+            rows.append((m.group(1), m.group(2)))
+        break
+    return rows
+
+
+def _between(md: str, start: str, *ends: str) -> str:
+    """Text after the ``## <start>`` heading line and before an ``end`` heading."""
+    lines = md.splitlines()
+    out: list[str] = []
+    in_section = False
+    for line in lines:
+        head = line.strip().lstrip("#").strip()
+        if not in_section and head == start:
+            in_section = True
+            continue
+        if in_section:
+            if line.startswith("#") or any(e and line.strip() == e for e in ends):
+                break
+            out.append(line)
+    return "\n".join(out)
+
+
+# --- parsed proposal -------------------------------------------------------------
+
+
+class ParsedProposal:
+    """The parsed markdown view one explainer page is built from."""
+
+    def __init__(self, md: str) -> None:
+        self.md = md
+        head = _SYMBOL_LINE_RE.search(md)
+        self.symbol: str = head.group(1) if head else "?"
+        self.created_ts: str = head.group("ts") if head else ""
+        m = _ID_LINE_RE.search(md)
+        self.proposal_id: str = m.group(1) if m else ""
+        m = _ACTION_LINE_RE.search(md)
+        self.action: str = m.group("action") if m else "?"
+        self.score: str = m.group("score") if m else ""
+        self.confidence: str = m.group("conf") if m else ""
+        levels = dict(_md_table(md, "level"))
+        self.entry_zone: str = levels.get("entry_zone", "")
+        self.stop: str = levels.get("stop", "")
+        self.targets: list[str] = sorted(
+            (v for k, v in levels.items() if re.fullmatch(r"target_\d+", k)),
+            key=lambda v: 0,  # order fix below: keep the level-table order
+        )
+        # level-table order (targets may have arbitrary numeric suffixes)
+        self.targets = [v for k, v in levels.items() if re.fullmatch(r"target_\d+", k)]
+        if not self.targets:  # fallback: the DB-shaped target_1/target_2 cols
+            self.targets = [v for k, v in levels.items() if k.startswith("target")]
+        self.size_hint: str = levels.get("size_hint", "")
+        self.briefs: list[tuple[str, str]] = _brief_rows(md)
+        self.gates: list[dict[str, str]] = _gate_rows(_between(md, GATE_SECTION_HEADER))
+        self.risks: list[str] = [
+            line.strip("- ").strip()
+            for line in _between(md, "Risks", "Citations").splitlines()
+            if line.strip().startswith("- ")
+        ]
+        self.citations: list[str] = [
+            line.strip("- ").strip()
+            for line in _between(md, "Citations", "Risks").splitlines()
+            if line.strip().startswith("- ")
+        ]
+        self.rationale: str = _between(md, "Rationale", GATE_SECTION_HEADER).strip()
+
+
+def _brief_rows(md: str) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    in_briefs = False
+    for line in _between(md, "Briefs", "Risks").splitlines():
+        if line.strip().startswith("- **"):
+            label = line.strip()[3:].split("**", 1)[0]
+            out.append((label, line.strip()[len(f"- **{label}** (") :].rstrip(")")))
+            in_briefs = True
+        elif in_briefs and line.strip().startswith("  ") and out:
+            out[-1] = (out[-1][0], out[-1][1] + " " + line.strip())
+    return out
+
+
+def _gate_rows(section: str) -> list[dict[str, str]]:
+    gates: list[dict[str, str]] = []
+    for line in section.splitlines():
+        m = _GATE_ROW_RE.match(line)
+        if m:
+            gates.append(
+                {
+                    "rule": m.group("rule"),
+                    "rule_action": m.group("rule_action"),
+                    "ok": "ok" if m.group("ok") == "ok" else "flag",
+                    "message": m.group("msg").strip(),
+                }
+            )
+    return gates
+
+
+# --- §12 derivations (proposal-internal arithmetic only) -------------------------
+
+
+def derive_metrics(
+    action: str,
+    symbol: str,
+    entry: object,
+    stop: object,
+    targets: list[object],
+    size_hint: object,
+    confidence: object,
+) -> dict[str, object]:
+    """§12 [S17] derivation table — every input comes from the proposal itself.
+
+    Arithmetic in :mod:`decimal` only (§11): float never enters; each output
+    is a decimal-str or ``None`` (the consumer renders "n/a" then). Order:
+    per-share quantity → risk capital → reward capital → reward-to-risk
+    (targets in level-table order). No market data, no external input.
+    """
+    d_entry, d_stop = _dec(entry), _dec(stop)
+    sizes = [_dec(t) for t in targets or []]
+    d_size = _dec(size_hint)
+    d_conf = _dec(confidence)
+    per_share: Decimal | None = None
+    if d_size is not None and d_entry is not None and d_entry > 0:
+        per_share = (d_size / d_entry).to_integral_value(rounding=ROUND_DOWN)
+    qty: Decimal | None = per_share if per_share is not None and per_share > 0 else None
+    risk_unit: Decimal | None = (
+        d_entry - d_stop if d_entry is not None and d_stop is not None else None
+    )
+    risk_capital: Decimal | None = (
+        qty * risk_unit
+        if qty is not None and risk_unit is not None and risk_unit > 0
+        else None
+    )
+    reward_units = [t - d_entry for t in sizes if t is not None] if d_entry else []
+    reward_capital = [
+        u * qty if (u > 0 and qty is not None) else None for u in reward_units
+    ]
+    rr: list[Decimal] = []
+    if risk_unit is not None and risk_unit > 0 and d_entry is not None:
+        for t in sizes:
+            if t is None or t <= d_entry:
+                continue
+            rr.append((t - d_entry) / risk_unit)
+    rr_one: Decimal | None = rr[0] if rr else None
+    conf_note: str | None = None
+    conf_pct: str | None = None
+    if d_conf is not None and Decimal("0") <= d_conf <= Decimal("1"):
+        conf_pct = f"{(d_conf * 100).quantize(Decimal('0.01'), ROUND_HALF_UP)}%"
+    elif d_conf is not None:
+        conf_note = "stated value, not a 0-1 ratio per the proposal schema"
+    return {
+        "action": action,
+        "symbol": symbol,
+        "per_share_qty": Decimal(per_share) if per_share is not None else None,
+        "qty": qty,
+        "risk_unit": risk_unit,
+        "risk_capital": risk_capital,
+        "reward_capital": reward_capital,
+        "rr_one": rr_one,
+        "entry": d_entry,
+        "stop": d_stop,
+        "targets_dec": [t for t in sizes if t is not None],
+        "confidence_pct": conf_pct,
+        "confidence_note": conf_note,
+    }
+
+
+def _fmt(value: object, ndigits: int = 2) -> str:
+    d = _dec(value)
+    if d is None:
+        return "n/a"
+    return format(d.quantize(Decimal(1).scaleb(-ndigits), ROUND_HALF_UP), "f")
+
+
+def _qty(value: object) -> str:
+    d = _dec(value)
+    return "n/a" if d is None else format(d, "f")
+
+
+# --- HTML rendering --------------------------------------------------------------
+
+
+def render_html(md: str, css: str = BASE_CSS) -> str:
+    """One rendered proposal markdown → the full standalone HTML document."""
+    p = ParsedProposal(md)
+    date = (p.created_ts or "")[:10] or "?"
+    parts: list[str] = []
+
+    parts.append('<div class="kicker">SemiFin proposal explainer</div>')
+    parts.append(
+        f'<h1><span class="badge">{escape_html(p.action)}</span> '
+        f'{escape_html(p.symbol)} <span class="mono">· {escape_html(date)}'
+        "</span></h1>"
+    )
+    parts.append(SECTION_MARKERS["proposal-facts"])
+    parts.append(
+        "<p><strong>Action:</strong>"
+        f' {escape_html(p.action)} · score <span class="mono">'
+        f"{escape_html(p.score or 'n/a')}</span> · confidence"
+        f" <span class=\"mono\">{escape_html(p.confidence or 'n/a')}</span></p>"
+    )
+    parts.append(f'<h2>Rationale</h2><p>{escape_html(p.rationale or "—")}</p>')
+    parts.append(_levels_table_html(p))
+    parts.append(_gate_card_html(p))
+    parts.append(_briefs_html(p))
+    parts.append(_risks_citations_html(p))
+    parts.append(SECTION_MARKERS["derivations"])
+    parts.append(_derivations_html(p))
+    parts.append('<h2 id="verbatim-proposal">Verbatim proposal (durable record)</h2>')
+    parts.append(SECTION_MARKERS["verbatim-proposal"])
+    parts.append(_verbatim_details_html(md))
+    parts.append(SECTION_MARKERS["disclaimer"])
+    parts.append(_footer_html())
+    body = "\n".join(parts)
+    title = f"Proposal {p.symbol} · {p.action} · {date}"
+    return page_shell(title, body, css=css)
+
+
+def _verbatim_details_html(md: str) -> str:
+    """Collapsible <details> carrying the verbatim proposal (durable record)."""
+    verbatim = escape_html(md.strip())
+    return (
+        "<details>\n"
+        "<summary>Show the verbatim proposal markdown"
+        " (the durable primary record)</summary>\n"
+        '<div class="details-body"><pre style="white-space:pre-wrap">'
+        f"{verbatim}</pre></div>\n"
+        "</details>"
+    )
+
+
+def _footer_html() -> str:
+    """Baked-in disclaimer footer (§12 [S17]; marker rides inside it)."""
+    return (
+        '<div class="footnote">'
+        "<p><strong>Proposal only — not executed by the system."
+        " Not financial advice.</strong></p>"
+        "<p>Page generated as a read-only explainer of the proposal markdown;"
+        " derivation tables show clearly-labelled arithmetic on the"
+        " proposal's own numbers only — nothing recomputed, no market data,"
+        " no advice. The collapsible verbatim section above is the durable"
+        " record; this page is a convenience view.</p></div>"
+    )
+
+
+def _levels_table_html(p: ParsedProposal) -> str:
+    rows: list[tuple[str, str]] = []
+    if p.entry_zone:
+        rows.append(("entry_zone", p.entry_zone))
+    if p.stop:
+        rows.append(("stop", p.stop))
+    if p.targets:
+        rows.extend((f"target_{i}", t) for i, t in enumerate(p.targets, start=1))
+    if p.size_hint:
+        rows.append(("size_hint", p.size_hint))
+    if not rows:
+        return (
+            '<div class="card"><h2>Levels</h2><p><em>No levels — deterministic'
+            " floor (§6.3), nothing invented.</em></p></div>"
+        )
+    trs = "\n".join(
+        f'<tr><th>{escape_html(k)}</th><td class="mono">{escape_html(v)}</td></tr>'
+        for k, v in rows
+    )
+    return (
+        '<div class="card"><h2>Levels</h2>'
+        f"<table><thead><tr><th>level</th><th>value</th></tr></thead>"
+        f"<tbody>{trs}</tbody></table></div>"
+    )
+
+
+def _gate_card_html(p: ParsedProposal) -> str:
+    rows = "".join(
+        '<tr><td><span class="badge'
+        f"{' flag' if g['ok'] != 'ok' else ' ok'}\">"
+        f"{escape_html(g['rule'])}</span></td>"
+        f"<td>{escape_html(g['rule_action'])} ({escape_html(g['ok'])})"
+        f"</td><td>{escape_html(g['message'])}</td></tr>"
+        for g in p.gates
+    )
+    return (
+        '<div class="card"><h2>Depot &amp; risk</h2>'
+        + (
+            f"<table><thead><tr><th>rule</th><th>action</th><th>"
+            f"message</th></tr></thead><tbody>{rows}</tbody></table>"
+            if rows
+            else "<p><em>No gate rows parsed in the proposal markdown.</em></p>"
+        )
+        + "</div>"
+    )
+
+
+def _briefs_html(p: ParsedProposal) -> str:
+    if not p.briefs:
+        return '<div class="card"><h2>Briefs</h2><p><em>none in payload</em></p></div>'
+    items = "".join(
+        f"<li><strong>{escape_html(k)}:</strong> {escape_html(v)}</li>"
+        for k, v in p.briefs
+    )
+    return f'<div class="card"><h2>Briefs</h2><ul>{items}</ul></div>'
+
+
+def _risks_citations_html(p: ParsedProposal) -> str:
+    out: list[str] = []
+    risks = p.risks or ["none"]
+    out.append(
+        '<div class="card"><h2>Risks</h2><ul>'
+        + "".join(f"<li>{escape_html(r)}</li>" for r in risks)
+        + "</ul></div>"
+    )
+    out.append(
+        '<div class="card"><h2>Citations</h2><ul>'
+        + "".join(f"<li>{escape_html(c)}</li>" for c in p.citations)
+        + "</ul></div>"
+    )
+    return "\n".join(out)
+
+
+def _derivations_html(p: ParsedProposal) -> str:
+    d = derive_metrics(
+        p.action,
+        p.symbol,
+        p.entry_zone or None,
+        p.stop or None,
+        [t for t in p.targets if t],
+        p.size_hint or None,
+        p.confidence or None,
+    )
+    rows: list[tuple[str, str, str]] = [
+        (
+            "position size (shares)",
+            _qty(d["qty"]),
+            "floor(size_hint / entry_zone) - size_hint is treated as money"
+            " in the entry currency",
+        ),
+        ("risk unit (per share)", _fmt(d["risk_unit"]), "entry_zone - stop"),
+        (
+            "risk capital",
+            _fmt(d["risk_capital"]),
+            "shares x risk unit - money at risk to the stop level",
+        ),
+        (
+            "reward capital (target 1)",
+            _fmt(d["reward_capital"][0] if d["reward_capital"] else None),
+            "shares x (target_1 - entry_zone)",
+        ),
+        (
+            "reward-to-risk (target 1)",
+            _fmt(d["rr_one"]),
+            "(target_1 - entry_zone) / (entry_zone - stop)",
+        ),
+        ("confidence as %", d["confidence_pct"] or "n/a", "proposal confidence x 100"),
+    ]
+    trs = "\n".join(
+        '<tr><th scope="row">'
+        f"{escape_html(label)}</th>"
+        f'<td class="mono">{escape_html(value)}</td>'
+        f"<td>{escape_html(how)}</td></tr>"
+        for label, value, how in rows
+    )
+    conf = (
+        f' · confidence rendered as {d["confidence_pct"]}'
+        if d["confidence_pct"]
+        else ""
+    )
+    label_html = '<p class="badge flag">' + escape_html(DATA_LABEL) + "</p>"
+    extra = (
+        f'<p><span class="badge">conf</span> {escape_html(conf.strip())}</p>'
+        if conf
+        else ""
+    )
+    return (
+        '<div class="card"><h2>Derivations</h2>'
+        f"{label_html}"
+        "<table><thead><tr><th>derived figure</th><th>value</th><th>"
+        f"how</th></tr></thead><tbody>{trs}</tbody></table>"
+        "<p>Position arithmetic: `size_hint` read as money in the entry"
+        " currency; share count floored. The `size_hint` sentence in the"
+        " proposal text is always the authoritative statement. If a figure"
+        " shows <em>n/a</em>, the proposal carries no such number.</p>"
+        "</div>"
+        f"{extra}"
+    )
+
+
+def pub_name(date: str, symbol: str) -> str:
+    """§12 [S17] stable pub filename: ``semifin-proposal-<date>-<SYMBOL>.html``."""
+    date_ = (date or "")[:10]
+    sym = (symbol or "?").strip().replace(" ", "")
+    if not sym:
+        sym = "?"
+    return f"semifin-proposal-{date_}-{sym}.html"
+
+
+def proposal_pub_name(p: ParsedProposal) -> str:
+    """Stable pub filename from one :class:`ParsedProposal`."""
+    return pub_name((p.created_ts or "")[:10], p.symbol)
+
+
+# --- DB row path (read-only) ------------------------------------------------------
+
+
+def _open_ro(db_path: str | Path | None) -> sqlite3.Connection | None:
+    """Read-only DB open — file must exist (never created), ``mode=ro`` URI."""
+    path = Path(db_path) if db_path else default_path()
+    if not path.exists():
+        return None
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _markdown_from_row(row_id: int, db_path: str | Path | None) -> str | None:
+    """Row id → the rendered markdown file content, or None when absent.
+
+    The file (``results/proposals/<ts10>-<symbol>.md``) is authoritative for
+    rendering; the row supplies symbol + level columns for the exact path
+    and falls back to the payload json when the file was never written.
+    """
+    conn = _open_ro(db_path)
+    if conn is None:
+        return None
+    try:
+        row = conn.execute("SELECT * FROM proposals WHERE id = ?", (row_id,)).fetchone()
+        if row is None:
+            return None
+        file_path = (
+            REPO_ROOT
+            / "results"
+            / "proposals"
+            / f"{str(row['ts'])[:10]}-{row['symbol']}.md"
+        )
+        if file_path.exists():
+            return file_path.read_text(encoding="utf-8", errors="replace")
+        return _markdown_from_row_payload(row)
+    finally:
+        conn.close()
+
+
+def _markdown_from_row_payload(row: sqlite3.Row) -> str | None:
+    """Fallback: rebuild a minimal markdown view from the row + payload json."""
+    try:
+        payload = json.loads(row["json"]) if row["json"] else {}
+    except (json.JSONDecodeError, TypeError):
+        return None
+    proposal = payload.get("proposal") if isinstance(payload, dict) else None
+    if not isinstance(proposal, dict):
+        return None
+    lines: list[str] = [
+        f"# Proposal {row['symbol']} — {row['ts']}",
+        "",
+        f"**Action:** {row['action']} · score"
+        f" {proposal.get('_score', '?')} · confidence {row['confidence'] or '-'}",
+        "",
+        "## Levels",
+        "",
+    ]
+    if row["entry_zone"] is not None:
+        lines.append("| level | value |")
+        lines.append("| --- | --- |")
+        lines.append(f"| entry_zone | {row['entry_zone']} |")
+        lines.append(f"| stop | {row['stop']} |")
+        if row["target_1"]:
+            lines.append(f"| target_1 | {row['target_1']} |")
+        if row["target_2"]:
+            lines.append(f"| target_2 | {row['target_2']} |")
+        if row["size_hint"]:
+            lines.append(f"| size_hint | {row['size_hint']} |")
+    lines.append("")
+    if isinstance(payload.get("gate_results"), list):
+        lines += ["## Depot & risk", ""]
+        for gate in payload["gate_results"]:
+            if not isinstance(gate, dict):
+                continue
+            lines.append(
+                f"- {gate.get('rule_id', '?')} [{gate.get('action', '?')}]"
+                f" ({'ok' if gate.get('ok') else 'FLAG'}) {gate.get('message', '')}"
+            )
+        lines.append("")
+    lines.append("---")
+    lines.append("")
+    lines.append(str(__import__("src.schemas", fromlist=["DISCLAIMER"]).DISCLAIMER))
+    return "\n".join(lines)
+
+
+# --- CLI --------------------------------------------------------------------------
+
+
+def parse_proposal_markdown(md: str) -> ParsedProposal:
+    """Public parse hook (tests + future callers)."""
+    return ParsedProposal(md)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Render one proposal markdown (results/proposals/) as the"
+        " standalone §-S17 explainer HTML page"
+    )
+    parser.add_argument(
+        "--file",
+        default=None,
+        help="proposal markdown file (results/proposals/YYYY-MM-DD-<SYMBOL>.md)",
+    )
+    parser.add_argument(
+        "--row-id",
+        type=int,
+        default=None,
+        help="proposals table row id — markdown comes from the rendered file"
+        " (results/proposals/<ts10>-<symbol>.md) or, when missing, from the"
+        " row's payload; the DB is opened read-only (mode=ro)",
+    )
+    parser.add_argument(
+        "--db",
+        default=None,
+        help="state DB for --row-id reads (default <repo>/data/state.db,"
+        " opened mode=ro)",
+    )
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="output path (default <tempdir>/semifin-proposal-<date>-<SYM>.html)",
+    )
+    args = parser.parse_args(argv if argv is not None else sys.argv[1:])
+
+    if (args.file is None) == (args.row_id is None):
+        parser.error("exactly one of --file or --row-id is required")
+
+    md: str | None = None
+    if args.file is not None:
+        try:
+            md = Path(args.file).read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            print(f"error: cannot read {args.file}: {exc}", file=sys.stderr)
+            return 1
+    else:
+        md = _markdown_from_row(args.row_id, args.db)
+        if md is None:
+            print(
+                f"error: no readable proposal markdown for row {args.row_id}",
+                file=sys.stderr,
+            )
+            return 1
+
+    parsed = ParsedProposal(md)
+    html = render_html(md)
+    default_out = Path(tempfile.gettempdir()) / proposal_pub_name(parsed)
+    out = Path(args.out) if args.out else default_out
+
+    print(default_out.name)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(html, encoding="utf-8")
+    print(out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

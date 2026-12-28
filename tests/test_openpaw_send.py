@@ -489,3 +489,192 @@ def test_attempt_marker_ignored_for_other_proposal_ids(
     assert len(calls) == 1  # p2 pushed, unaffected by p1's marker
     err = capsys.readouterr().err
     assert "push skipped" not in err
+
+
+# ---------------------------------------------------- S17: v2 link-only flow
+# Stage F S17: the proposal HTML travels as a SECOND payload inside the SAME
+# push invocation (fire discipline still keys off the markdown's proposal
+# id — one invocation, one cap slot, no new kv keys). The envelope instructs
+# exactly two actions: publish via the publish skill (privacy gate) then
+# mail ONLY the link; if the publish write fails, HAL falls back to emailing
+# the markdown verbatim (link-only must never leave the user with nothing).
+
+
+def test_v2_envelope_contract_two_actions_and_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The exact §12 [S17] contract: one invocation, both payloads, the
+    two-action prompt verbatim, subject + pub filename lines, and the
+    mandatory degraded-mode branch present as text."""
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-v2"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    rc = openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)])
+    assert rc == 0
+    text = calls[0]
+
+    # one invocation: exactly one HTML separator; the v1 §5.2 prompts ride
+    # unchanged at the top (fire-discipline contract keys off them)
+    assert calls.count(text) == 1 and calls == [text]
+    assert text.count(openpaw_send.HTML_PAYLOAD_SEP) == 1
+    assert openpaw_send.PUSH_PROMPT in text
+    assert openpaw_send.ENVELOPE_PROMPT in text
+
+    # exact two-action prompt (verbatim module constant, no drift)
+    assert (
+        openpaw_send.PUBLISH_PROMPT_V2.replace("{SYMBOL}", "IFX.DE").replace(
+            "{DATE}", "2026-12-23"
+        )
+        in text
+    )
+
+    # subject line format `SemiFin proposal <SYM> ready · <date>`
+    assert "SemiFin proposal IFX.DE ready · 2026-12-23" in text
+
+    # the stable pub filename line is present and deterministic
+    assert "pub filename: semifin-proposal-2026-12-23-IFX.DE.html" in text
+
+    # both payloads travel: markdown body AND a rendered HTML document
+    assert "PROPOSAL-ID: p-v2" in text
+    assert "<!DOCTYPE html>" in text
+
+    # mandatory degraded fallback branch is spelled out in the instruction
+    assert "Mandatory fallback" in text
+    assert "send the markdown document verbatim" in text
+    assert "private and company email" in text
+    # link-only discipline: the link mail must be skipped in that branch
+    assert "skip the mail with the link" in text
+
+    # the fire-discipline kv state is unchanged: same three keys as v1
+    check = open_db(db_path)
+    pushed = json.loads(kv_get(check, "pushed_p-v2") or "{}")
+    assert pushed.get("pushed_ids") == ["p-v2"]
+    assert kv_get(check, "last_push_IFX.DE")
+    assert (
+        kv_get_int(check, f"push_day_IFX.DE_{datetime.now().date().isoformat()}") == 1
+    )
+    check.close()
+
+
+def test_v2_single_invocation_same_cap_slot_as_v1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A proposal pushed under v2 must consume exactly ONE cap slot: the
+    discipline keys off the markdown alone — the second (HTML) payload is
+    never its own push. Re-pushing the same id stays blocked (already-pushed)."""
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-slot"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    assert len(calls) == 1
+    assert openpaw_send.HTML_PAYLOAD_SEP in calls[0]  # v2 frame sent
+    # one day-slot consumed (counter = 1), never 2
+    check = open_db(db_path)
+    assert (
+        kv_get_int(check, f"push_day_IFX.DE_{datetime.now().date().isoformat()}") == 1
+    )
+    check.close()
+    # second run: no second invocation — the HTML payload never unlocks a
+    # fresh slot (cap logic untouched by S17)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 2
+    assert len(calls) == 1
+
+
+def test_v2_no_html_flag_falls_back_to_v1_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """--no-html ⇒ the plain §5.2 v1 envelope (no separator, no v2 prompt)."""
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-v1"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    rc = openpaw_send.main(
+        ["--file", str(payload_file), "--db", str(db_path), "--no-html"]
+    )
+    assert rc == 0
+    text = calls[0]
+    assert openpaw_send.HTML_PAYLOAD_SEP not in text
+    assert "Perform exactly two actions" not in text
+    assert "SemiFin proposal IFX.DE ready · 2026-12-23" not in text
+    # but the v1 contract is intact
+    assert openpaw_send.PUSH_PROMPT in text
+    assert openpaw_send.ENVELOPE_PROMPT in text
+    assert "PROPOSAL-ID: p-v1" in text
+
+
+def test_v2_unresolvable_html_degrades_to_v1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """Missing HTML source (no file/row/payload render) ⇒ automatic v1
+    degrade: the push still goes out with the markdown only (link-only
+    must never leave the user with nothing)."""
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    # no symbol/date head ⇒ _html_payload cannot even key the lookups
+    payload_file.write_text("PROPOSAL-ID: p-degrade\n\nbody", encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    rc = openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)])
+    assert rc == 0
+    text = calls[0]
+    assert openpaw_send.HTML_PAYLOAD_SEP not in text
+    assert "Perform exactly two actions" not in text
+    assert openpaw_send.PUSH_PROMPT in text
+    err = capsys.readouterr().err
+    assert "push skipped" not in err
+
+
+def test_v2_pub_dir_reuses_published_page_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--pub-dir: an already-published page for the day+symbol name rides
+    verbatim as the HTML payload (overwrite-on-regenerate semantics)."""
+    db_path = tmp_path / "state.db"
+    pub_dir = tmp_path / "pub"
+    pub_dir.mkdir()
+    page = "<!DOCTYPE html>\n<html><body>published earlier</body></html>\n"
+    (pub_dir / "semifin-proposal-2026-12-23-IFX.DE.html").write_text(
+        page, encoding="utf-8"
+    )
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-pub"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    rc = openpaw_send.main(
+        ["--file", str(payload_file), "--db", str(db_path), "--pub-dir", str(pub_dir)]
+    )
+    assert rc == 0
+    assert len(calls) == 1
+    # the published bytes travel unchanged inside the same invocation
+    assert page in calls[0]
+    assert openpaw_send.HTML_PAYLOAD_SEP in calls[0]
