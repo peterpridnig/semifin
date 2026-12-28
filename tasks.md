@@ -34,13 +34,28 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S16 | Digest HTML generator + HAL skill §5 | ☑ | master (lane/s16-digest merged) · ☑ | 7209837 / merged 8c7935c |
 | S17 | Proposal publish flow v2 envelope | ☑ | master (lane/s17-push merged) · ☑ | 80fcd81 / merged bcdffb6 |
 | S17b | Pub-name timestamp + full-proposal mail + back-btn | ☑ | master · ☑ | ddbac30 + 5206606 |
-| S18 | Service runtime (mini-only) + instance lock | ☐ | lane/s18-service | — |
+| S18 | Service runtime (mini-only) + instance lock | ◐ | master (deploy kit on mini; cutover pending) | 20f8758 + b380040 + e89238c |
 | S19 | CI gate + `scripts/gate.sh` (ruff+pytest one interpreter) | ☑ | master (CI gate.yml) · ☑ | 35c741b / 0a9e7a9 / 6f3855d |
 | S20 | CET clock for user-facing reports (storage stays UTC) | ☑ | master · ☑ | 6f3855d |
 | S21 | LEVEL naming contract: pin `support_1`/`resistance_1` in MARK prompt + derive fallback | ☑ | master (lane/s21-small merged) · ☑ | ad31756 / merged 5a02c74 |
 
 ## Log
 
+- 2026-12-28 (S18) — service runtime prep: DB-backed instance lock
+  (`instance_lock_ts` via kv, renew 60 s, stale >180 s takeover;
+  `run` refuses with exit 2 beside an alive holder; dead-letter
+  `instance-lock-refused`), systemd user unit + mini-only install
+  script (`deploy/`, install does NOT enable/start), runbook §1
+  cutover + §7 service-first liveness. Deployed to mini (unit
+  installed, tmux loop untouched). **Cutover itself still open**
+  (supervised: stop tmux → enable --now → kill-test). Suite
+  670 → **678 passed**. 20f8758, b380040, e89238c.
+- 2026-12-28 (S17b follow-up) — `_html_payload` pub-dir lookup now
+  globs stamped names (`Semifin-proposal-<date>*-<SYM>.html`, newest
+  stamp wins; legacy date-only still matched). Live e2e verified via
+  HAL chat: stamped page published (13,039 B) + mail sent 09:26:14Z;
+  that mail was link-only (old flow) — full-proposal-in-body path
+  needs one fresh publish to prove. Suite 670 passed. 6519d1c.
 - 2026-12-28 (S19) — CI gate: `scripts/gate.sh` + GH Actions
   `gate.yml` (push master + PRs). One entrypoint: ruff + pytest.
   Run 1 failed (bare `python3 -m pytest` unreachable); fixed with a

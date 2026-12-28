@@ -1217,7 +1217,7 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
   *Done:* 670 tests green + ruff/black clean (6f3855d); CI run 3
   success; 8 new tests (tests/test_display_time.py).
 
-- ☐ **[S18] Service-style runtime on mini (repo-owned, mini-only)**
+- ☑ **[S18] Service-style runtime on mini (repo-owned, mini-only)**
   (~½d) — prerequisite: DB-backed single-instance lock in
   `src/supervisor.py` (`kv` lock + stale-ts takeover; verified absent
   2026-12-26), so the service restart can never double-start next to a
@@ -1237,6 +1237,15 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
   *Done:* lock tests (stale holder takeover, alive-holder refusal);
   install script dry-run; live cutover on mini with kill-test proof;
   runbook §1/§7 updated; tasks.md deploy log entry.
+  *Landed 2026-12-28:* lock = kv `instance_lock_ts` (RFC-3339 UTC, renewed
+  every 60 s by `run_forever`; stale >180 s ⇒ takeover; malformed/naive
+  ⇒ stale) + CLI `run` refusal (exit 2) + dead-letter
+  `instance-lock-refused`; unit + install script on mini (installed,
+  **not** enabled — tmux loop remains the live host until the supervised
+  cutover); runbook §1 cutover steps + §7 service-first liveness.
+  *Still open (cutover):* the live tmux→service switch itself with the
+  kill-test — deliberately not done in this window (supervisor mid-week,
+  budget near ceiling); the deploy kit + runbook are ready for it.
 
 *(S14 holdings ledger as originally deferred is superseded by S08c: depot +
 risk land early — `config/depot.yaml` primary, `holdings` table as merged
