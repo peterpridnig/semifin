@@ -491,21 +491,22 @@ def test_attempt_marker_ignored_for_other_proposal_ids(
     assert "push skipped" not in err
 
 
-# ---------------------------------------------------- S17: v2 link-only flow
-# Stage F S17: the proposal HTML travels as a SECOND payload inside the SAME
-# push invocation (fire discipline still keys off the markdown's proposal
-# id — one invocation, one cap slot, no new kv keys). The envelope instructs
-# exactly two actions: publish via the publish skill (privacy gate) then
-# mail ONLY the link; if the publish write fails, HAL falls back to emailing
-# the markdown verbatim (link-only must never leave the user with nothing).
+# ---------------------------------------------------- S17: v2 publish flow
+# Stage F S17 (+ S17b revision 2026-12-28): the proposal HTML travels as a
+# SECOND payload inside the SAME push invocation (fire discipline still keys
+# off the markdown's proposal id — one invocation, one cap slot, no new kv
+# keys). The envelope instructs exactly two actions: publish via the publish
+# skill (privacy gate) then mail the FULL proposal (untruncated body, link
+# trailing); if the publish write fails, HAL mails the full markdown alone
+# (the user must never depend on the link).
 
 
 def test_v2_envelope_contract_two_actions_and_fallback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The exact §12 [S17] contract: one invocation, both payloads, the
-    two-action prompt verbatim, subject + pub filename lines, and the
-    mandatory degraded-mode branch present as text."""
+    """The exact §12 [S17]/S17b contract: one invocation, both payloads, the
+    two-action prompt verbatim (full-proposal mail), subject + pub filename
+    lines, and the mandatory degraded-mode branch present as text."""
     db_path = tmp_path / "state.db"
     payload_file = tmp_path / "payload.md"
     payload_file.write_text(_payload("p-v2"), encoding="utf-8")
@@ -538,19 +539,22 @@ def test_v2_envelope_contract_two_actions_and_fallback(
     # subject line format `SemiFin proposal <SYM> ready · <date>`
     assert "SemiFin proposal IFX.DE ready · 2026-12-23" in text
 
-    # the stable pub filename line is present and deterministic
-    assert "pub filename: semifin-proposal-2026-12-23-IFX.DE.html" in text
+    # the stable pub filename line is present and deterministic (S17b stamp)
+    assert "pub filename: Semifin-proposal-2026-12-23T1200-IFX.DE.html" in text
 
     # both payloads travel: markdown body AND a rendered HTML document
     assert "PROPOSAL-ID: p-v2" in text
     assert "<!DOCTYPE html>" in text
 
+    # S17b mail contract: the full proposal travels in the mail body
+    assert "FULL proposal" in text
+    assert "not as an" in text  # attachment wording
+    assert "the link to the published page" in text
+
     # mandatory degraded fallback branch is spelled out in the instruction
     assert "Mandatory fallback" in text
-    assert "send the markdown document verbatim" in text
-    assert "private and company email" in text
-    # link-only discipline: the link mail must be skipped in that branch
-    assert "skip the mail with the link" in text
+    assert "mail the full proposal markdown verbatim alone" in text
+    assert "must never depend on the link" in text
 
     # the fire-discipline kv state is unchanged: same three keys as v1
     check = open_db(db_path)
@@ -658,7 +662,7 @@ def test_v2_pub_dir_reuses_published_page_bytes(
     pub_dir = tmp_path / "pub"
     pub_dir.mkdir()
     page = "<!DOCTYPE html>\n<html><body>published earlier</body></html>\n"
-    (pub_dir / "semifin-proposal-2026-12-23-IFX.DE.html").write_text(
+    (pub_dir / "Semifin-proposal-2026-12-23-IFX.DE.html").write_text(
         page, encoding="utf-8"
     )
     payload_file = tmp_path / "payload.md"
@@ -836,7 +840,7 @@ def test_pure_build_message_v2_no_drift_vs_the_fixed_envelope_contract() -> None
         html,
         "IFX.DE",
         "2026-12-23",
-        "semifin-proposal-2026-12-23-IFX.DE.html",
+        "Semifin-proposal-2026-12-23-IFX.DE.html",
     )
     assert set(msg) == {"text"}  # one JSON field, one newline frame below
     text = msg["text"]
@@ -957,7 +961,7 @@ def test_cli_dry_run_v2_separator_carries_exactly_one_frame(tmp_path) -> None:
         < text.index(sep)
         < text.index("<!DOCTYPE html>")
     )
-    assert "pub filename: semifin-proposal-2026-12-23-IFX.DE.html" in text
+    assert "pub filename: Semifin-proposal-2026-12-23T1200-IFX.DE.html" in text
     assert 'Subject line to use: "SemiFin proposal IFX.DE ready · 2026-12-23"' in text
     # frame is intact JSON (the multi-payload body never breaks serialization)
     frame = json.dumps({"text": text}, ensure_ascii=False) + "\n"

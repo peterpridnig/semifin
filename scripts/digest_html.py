@@ -708,6 +708,9 @@ def render_html(data: dict) -> str:
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
         "<title>SemiFin digest</title><style>" + _DIGEST_CSS + "</style></head><body>"
+        # S17b: the published page must never miss the back-to-hub pill
+        # (same markup + BASE_CSS rule the proposal page bakes in)
+        '<a class="back-btn" href="index.html">← Back to Hub</a>'
         "<h1>SemiFin digest</h1>"
         f"<p class='meta'>generated {now.isoformat(timespec='seconds')} (UTC) — "
         "all timestamps UTC, verbatim from the DB (§5.3)</p>"

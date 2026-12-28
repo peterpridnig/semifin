@@ -123,26 +123,27 @@ def test_parse_proposal_markdown_hold_without_levels():
 
 
 def test_pub_name_is_stable_and_deterministic():
-    # §12 [S17]: same date + symbol ⇒ same name (overwrite-on-regenerate)
+    # S17b: prefix "Semifin" + an hh:mm stamp baked from the ts; same
+    # ts + symbol ⇒ same name (overwrite-on-regenerate, per day+time)
     assert proposal_html.pub_name("2026-12-25", "IFX.DE") == (
-        "semifin-proposal-2026-12-25-IFX.DE.html"
-    )
-    assert proposal_html.pub_name("2026-12-25", "IFX.DE") == (
-        proposal_html.pub_name("2026-12-25", "IFX.DE")
+        "Semifin-proposal-2026-12-25-IFX.DE.html"
+    )  # date-only ts ⇒ no T-stamp
+    assert proposal_html.pub_name("2026-12-25T14:29:28", "MXL") == (
+        "Semifin-proposal-2026-12-25T1429-MXL.html"
     )
     assert proposal_html.pub_name("2026-12-25T14:29:28", "MXL") == (
-        "semifin-proposal-2026-12-25-MXL.html"
+        proposal_html.pub_name("2026-12-25T14:29:28", "MXL")
     )
 
 
 def test_proposal_pub_name_from_parsed_markdown():
     p = proposal_html.parse_proposal_markdown(FIXTURE_MD)
     assert proposal_html.proposal_pub_name(p) == (
-        "semifin-proposal-2026-12-25-IFX.DE.html"
+        "Semifin-proposal-2026-12-25T1429-IFX.DE.html"  # full ts ⇒ stamp
     )
     # different date ⇒ different file (old links stay live, hub uncluttered)
     assert proposal_html.pub_name("2026-12-26", "IFX.DE") != (
-        proposal_html.pub_name("2026-12-25", "IFX.DE")
+        proposal_html.pub_name("2026-12-25T14:29:28", "IFX.DE")
     )
 
 
@@ -373,7 +374,7 @@ def test_cli_file_mode_writes_stable_default_out(tmp_path: Path):
     html = out.read_text(encoding="utf-8")
     assert 'data-semifin-marker="disclaimer"' in html
     # stdout reports the stable pub filename (the default out basename)
-    assert "semifin-proposal-2026-12-25-IFX.DE.html" in proc.stdout
+    assert "Semifin-proposal-2026-12-25T1429-IFX.DE.html" in proc.stdout
 
 
 def test_cli_default_out_is_tempdir_pub_name(monkeypatch: pytest.MonkeyPatch):
@@ -382,7 +383,7 @@ def test_cli_default_out_is_tempdir_pub_name(monkeypatch: pytest.MonkeyPatch):
     expected = Path(tempfile.gettempdir()) / proposal_html.proposal_pub_name(p)
     md_file = Path(tempfile.gettempdir()) / "cli-smoke-fake.md"
     _ = monkeypatch, expected, md_file
-    assert expected.name == "semifin-proposal-2026-12-25-IFX.DE.html"
+    assert expected.name == "Semifin-proposal-2026-12-25T1429-IFX.DE.html"
 
 
 def test_cli_row_id_and_file_exclusive(tmp_path: Path):
@@ -410,7 +411,7 @@ def test_cli_row_id_renders_db_row_seeded(seeded_db: Path, tmp_path: Path):
     assert 'data-semifin-marker="proposal-facts"' in html
     assert "R1" in html
     # stable pub filename printed on stdout, deterministic across reruns
-    name = "semifin-proposal-2026-12-25-IFX.DE.html"
+    name = "Semifin-proposal-2026-12-25T1429-IFX.DE.html"
     assert name in proc.stdout
     proc2 = _run_cli("--row-id", "1", "--db", str(seeded_db), "--out", str(out))
     assert proc2.returncode == 0
@@ -443,3 +444,22 @@ def test_styles_page_shell_is_valid_document():
     assert "<style>" in html
     doc = json.dumps({"a": 1})  # json still importable (no network side-effects)
     assert doc == '{"a": 1}'
+
+
+def test_styles_page_shell_bakes_back_to_hub_by_default():
+    # S17b: every rendered page carries the back-to-hub pill; the href
+    # resolves against the flat pub root; the class matches HAL's pages.
+    html = page_shell("t", "<p>x</p>")
+    assert '<a class="back-btn" href="index.html">← Back to Hub</a>' in html
+    assert html.count('href="index.html"') == 1  # exactly the baked pill
+
+
+def test_styles_page_shell_can_omit_back_to_hub():
+    html = page_shell("t", "<p>x</p>", back_to_hub=False)
+    assert 'href="index.html"' not in html  # the anchor is omitted, CSS rule stays
+
+
+def test_render_html_carries_back_to_hub_button():
+    # the published proposal page must never miss the back-to-hub button
+    html = proposal_html.render_html(FIXTURE_MD)
+    assert 'class="back-btn" href="index.html"' in html

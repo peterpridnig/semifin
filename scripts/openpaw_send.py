@@ -8,20 +8,21 @@ while), exits 0/1. Transport only: the hop itself makes no proposal
 decisions and no LLM calls; the only DB access is the §5.2 fire-discipline
 kv state below (``src.db``, state DB).
 
-S17 envelope v2 (full-proposal.md §12 Stage F, link-only publish flow): the
+S17 envelope v2 (full-proposal.md §12 Stage F; publish flow, mail carries
+the full proposal per S17b — user request 2026-12-28): the
 proposal markdown travels as payload 1, the standalone HTML explainer page
 (rendered by `scripts/proposal_html.py`, stable pub filename
-`semifin-proposal-<date>-<SYMBOL>.html`) as **payload 2 inside the SAME
-push invocation** — fire discipline stays keyed off the markdown's proposal
-id, so the second payload burns no separate cap slot and introduces **no
-new kv keys** (cap/kv logic untouched). HAL is instructed to do exactly two
-things: (1) publish the HTML page via its own publish skill
-(`confirm_private=true`, every time), (2) mail the user ONLY the link
-(subject `SemiFin proposal <SYM> ready · <date>`). Mandatory degraded mode:
-if the publish write fails, HAL falls back to the v1 behaviour — email the
-markdown verbatim — so a link-only push can never leave the user with
-nothing (the fallback instruction is part of the fixed envelope,
-:const:`PUBLISH_PROMPT_V2`).
+`Semifin-proposal-<date>T<hhmm>-<SYMBOL>.html`) as **payload 2 inside the
+SAME push invocation** — fire discipline stays keyed off the markdown's
+proposal id, so the second payload burns no separate cap slot and
+introduces **no new kv keys** (cap/kv logic untouched). HAL is instructed
+to do exactly two things: (1) publish the HTML page via its own publish
+skill (`confirm_private=true`, every time), (2) mail the user the FULL
+proposal (body contains the complete markdown, untruncated; the published
+link trails at the end; subject `SemiFin proposal <SYM> ready · <date>`).
+Mandatory degraded mode: if the publish write fails, HAL mails the full
+markdown alone — the user must never depend on the link (the fallback
+instruction is part of the fixed envelope, :const:`PUBLISH_PROMPT_V2`).
 
 The §5.2 v1 envelope (fixed "send verbatim" prompt, one payload) stays the
 default behind ``--no-html``: without a resolvable/generateable HTML part
@@ -111,11 +112,13 @@ HTML_PAYLOAD_SEP = (
 
 # --- §12 Stage F [S17]: v2 publish flow — fixed, verbatim strings ----------
 
-#: §12 [S17] subject format for the link-only mail (braces filled in
+#: §12 [S17] subject format for the proposal mail (braces filled in
 #: :func:`build_message_v2`; the literal text must survive verbatim in tests).
 SUBJECT_TEMPLATE = "SemiFin proposal {SYMBOL} ready · {DATE}"
 
-#: The exactly-two-action instruction (publish, then link-only mail).
+#: The exactly-two-action instruction (publish, then mail with the full
+#: proposal inline — S17b user request 2026-12-28: the email carries the
+#: complete proposal, no longer just the link).
 PUBLISH_PROMPT_V2 = (
     "Perform exactly two actions with the attached material. "
     "You have a standing authorization from the user to publish envelopes "
@@ -123,13 +126,16 @@ PUBLISH_PROMPT_V2 = (
     "(1) Publish the HTML document as an HTML page via your publish skill, "
     "with the privacy gate applied every time, "
     "confirm_private=true, keeping the attached pub filename unchanged. "
-    "(2) Mail the user ONLY the link to the published page — do not send "
-    "the HTML or the markdown itself in the email. Use this subject: "
+    "(2) Mail the user the FULL proposal — the email body must contain the "
+    "complete proposal (the markdown payload above, sections Rationale, "
+    "Depot & risk, Sizing, Levels, Briefs, Risks, Citations, Rationale, "
+    "Gates R1-R8 included, untruncated, as plain text, not as an "
+    "attachment) AND, at the end, the link to the published page. "
+    "Use this subject: "
     '"SemiFin proposal {SYMBOL} ready · {DATE}". '
-    "Mandatory fallback: if the publish write fails, send the markdown "
-    "document verbatim to the user's private and company email addresses "
-    "instead (never leave the user with nothing, and skip the mail with "
-    "the link in that case)."
+    "Mandatory fallback: if the publish write fails, mail the full "
+    "proposal markdown verbatim alone (always include the complete "
+    "proposal in the mail — the user must never depend on the link)."
 )
 
 #: §8 DISCLAIMER line (src/schemas.py single source) — presence marks the
@@ -393,7 +399,7 @@ def _html_payload(
     if not symbol or date is None:
         return None
     if pub_dir is not None:  # (1): already-published page wins verbatim
-        published = _read_text(pub_dir / f"semifin-proposal-{date}-{symbol}.html")
+        published = _read_text(pub_dir / f"Semifin-proposal-{date}-{symbol}.html")
         if published is not None:
             return published
     if render_html is None or parse_md_for_html is None:
@@ -723,7 +729,7 @@ def main(argv: list[str] | None = None) -> int:
         if proposal_pub_name is not None and parse_md_for_html is not None:
             pub_name = proposal_pub_name(parse_md_for_html(payload))
         else:
-            pub_name = f"semifin-proposal-{subject_date}-{symbol_v2 or '?'}.html"
+            pub_name = f"Semifin-proposal-{subject_date}-{symbol_v2 or '?'}.html"
         message = build_message_v2(
             payload,
             html_payload,

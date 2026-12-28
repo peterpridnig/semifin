@@ -47,6 +47,14 @@ body {
   font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
 }
+.back-btn {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  margin: 1rem 0 0 1rem; padding: 0.45rem 0.9rem;
+  background: var(--card); border: 1px solid var(--line);
+  border-radius: 8px; color: var(--accent); text-decoration: none;
+  font-size: 0.85rem; font-weight: 600;
+}
+.back-btn:hover { background: var(--soft); }
 main { max-width: 46rem; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
 h1 { font-size: 1.5rem; line-height: 1.25; margin: 0.2rem 0 0.4rem; }
 h2 { font-size: 1.15rem; margin: 1.4rem 0 0.5rem; }
@@ -105,12 +113,26 @@ def escape_html(text: str) -> str:
     )
 
 
-def page_shell(title: str, body_html: str, css: str = BASE_CSS) -> str:
+def page_shell(
+    title: str,
+    body_html: str,
+    css: str = BASE_CSS,
+    *,
+    back_to_hub: bool = True,
+) -> str:
     """One full HTML document: doctype, charset, viewport, inline CSS, body.
 
     Shared shell for every SemiFin standalone page (digest + proposal);
-    ``css`` overrides let tests swap the stylesheet source.
+    ``css`` overrides let tests swap the stylesheet source. ``back_to_hub``
+    bakes the published-page navigation pill (S17b, user request
+    2026-12-28: a proposal page must never miss the back-to-hub button);
+    it resolves against the flat pub root.
     """
+    nav = (
+        '<a class="back-btn" href="index.html">← Back to Hub</a>\n'
+        if back_to_hub
+        else ""
+    )
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en">\n'
@@ -121,6 +143,7 @@ def page_shell(title: str, body_html: str, css: str = BASE_CSS) -> str:
         f"<style>\n{css}</style>\n"
         "</head>\n"
         "<body>\n"
+        f"{nav}"
         f"<main>\n{body_html}\n</main>\n"
         "</body>\n"
         "</html>\n"

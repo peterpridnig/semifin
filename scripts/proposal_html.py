@@ -8,13 +8,18 @@ derivations built **only from the proposal's own numbers**, and the verbatim
 proposal markdown preserved inside a collapsed ``<details>`` section as the
 durable primary record. A baked-in disclaimer footer closes the page.
 
-Publishing (S17 link-only flow): HAL publishes the page under the stable pub
-filename :func:`pub_name` (``semifin-proposal-<date>-<SYMBOL>.html``),
-per day + symbol — regenerate same day ⇒ the same name ⇒ overwrite stays
-idempotent and old links stay live. The proposal record itself moves to the
-hub; e-mail carries **only the link** (v2 envelope in ``scripts/
-openpaw_send.py``; the markdown-verbatim v1 behaviour stays as HAL's
-mandatory degraded fallback).
+Publishing (S17 flow, v2 + S17b revision 2026-12-28): HAL publishes the
+page under the stable pub filename :func:`pub_name`
+(``Semifin-proposal-<date>T<hhmm>-<SYMBOL>.html``; date-only ts ⇒ no
+stamp), per day + time + symbol — regenerate at the same minute ⇒ the
+same name ⇒ overwrite stays idempotent and old links stay live. The
+proposal record itself moves to the hub; e-mail carries the **full
+proposal** (untruncated markdown in the body, the published link
+trailing) instead of link-only (v2 envelope in ``scripts/openpaw_send.py``;
+on publish failure HAL mails the full markdown alone — the user must
+never depend on the link). The rendered page bakes a back-to-hub
+navigation pill (``page_shell(back_to_hub=True)``) so the published page
+never strands the reader.
 
 Deterministic derivation boundary (§8/§12): every shown formula is assembled
 from the markdown's own numbers (levels, size_hint, score) with
@@ -30,7 +35,7 @@ Usage::
     .venv/bin/python scripts/proposal_html.py --row-id 3           # DB read, mode=ro
     .venv/bin/python scripts/proposal_html.py --file a.md --out /tmp/p.html
 
-Output default ``<tempdir>/semifin-proposal-<date>-<SYMBOL>.html`` (the
+Output default ``<tempdir>/Semifin-proposal-<date>-<SYMBOL>.html`` (the
 stable pub name), ``--out`` override. DB reads open the state DB
 ``sqlite3 'file:...?mode=ro'`` URI-style — read-only, never created (see
 scripts/supervisor.py `_open_ro`). Timestamps render verbatim (CET
@@ -532,17 +537,28 @@ def _derivations_html(p: ParsedProposal) -> str:
 
 
 def pub_name(date: str, symbol: str) -> str:
-    """§12 [S17] stable pub filename: ``semifin-proposal-<date>-<SYMBOL>.html``."""
+    """§12 [S17] stable pub filename: ``semifin-proposal-<date>-<SYMBOL>.html``.
+
+    S17b (user request 2026-12-28): prefix widened to ``Semifin-proposal``
+    plus a ``<time>`` stamp so each proposal page is a distinct, sortable
+    artifact (``Semifin-proposal-<date>T<hhmm>-<SYMBOL>.html``). Overwrite-
+    on-regenerate is preserved per-day: the same date + symbol + time yields
+    the same name, and re-pushing the same proposal id reuses it.
+    """
     date_ = (date or "")[:10]
+    ts = date or ""
+    # len check: "YYYY-MM-DDTHH:MM" is 16 chars — enough for the hhmm slice
+    hhmm = ts[11:16].replace(":", "") if len(ts) >= len("YYYY-MM-DDTHH:MM") else ""
+    stamp = f"T{hhmm}" if hhmm else ""
     sym = (symbol or "?").strip().replace(" ", "")
     if not sym:
         sym = "?"
-    return f"semifin-proposal-{date_}-{sym}.html"
+    return f"Semifin-proposal-{date_}{stamp}-{sym}.html"
 
 
 def proposal_pub_name(p: ParsedProposal) -> str:
-    """Stable pub filename from one :class:`ParsedProposal`."""
-    return pub_name((p.created_ts or "")[:10], p.symbol)
+    """Stable pub filename from one :class:`ParsedProposal` (full ts → stamp)."""
+    return pub_name(p.created_ts or "", p.symbol)
 
 
 # --- DB row path (read-only) ------------------------------------------------------
@@ -666,7 +682,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out",
         default=None,
-        help="output path (default <tempdir>/semifin-proposal-<date>-<SYM>.html)",
+        help="output path (default <tempdir>/Semifin-proposal-<date>-<SYM>.html)",
     )
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
 
