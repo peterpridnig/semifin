@@ -8,9 +8,8 @@
 # test. Running this script is side-effect-free for the running tmux loop.
 set -euo pipefail
 
-HOSTNAME_NOW="$(hostname)"
-if [[ "$HOSTNAME_NOW" != "mini-opeter" ]]; then
-  echo "refusing: install-on-mini.sh runs on mini-opeter only (host is '$HOSTNAME_NOW')" >&2
+if [[ "$(hostname)" != "MINI" ]]; then
+  echo "refusing: install-on-mini.sh runs on mini-opeter only (host is '$(hostname)')" >&2
   exit 1
 fi
 
