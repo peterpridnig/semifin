@@ -373,7 +373,23 @@ def _canonical_levels(levels: dict) -> dict:
 def _above_entry(
     levels: dict, entry: Decimal, source: str
 ) -> list[tuple[str, Decimal]]:
-    """Above-entry target candidates: named resistances first, then the rest."""
+    """Above-entry target candidates: named resistances first, then the rest.
+
+    Order is priority, not price order — candidates must still be sorted
+    ascending by price before use, so a BUY ladder reads target_1 < target_2
+    (S17b proof fix: a brief carrying ``high`` 50 then ``last`` 49.22 yielded
+    a reversed ladder). Priority keeps resistances ahead of incidentals; the
+    final sort is by value.
+    """
+    candidates = _prioritized_candidates(levels, entry, source)
+    candidates.sort(key=lambda nv: nv[1])  # ascending price for the ladder
+    return candidates
+
+
+def _prioritized_candidates(
+    levels: dict, entry: Decimal, source: str
+) -> list[tuple[str, Decimal]]:
+    """Named resistances above the entry first, then any other level."""
     candidates: list[tuple[str, Decimal]] = []
     seen: set[Decimal] = set()  # one target per price — two keys at the
     for name in ("resistance_2", "resistance_1"):  # same price are one level

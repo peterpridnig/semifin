@@ -419,7 +419,7 @@ def test_levels_bare_aliases_match_numbered_form() -> None:
         assert derived == expected, f"bare-{shape} form diverges from numbered"
     assert expected["entry_zone"] == "40.0"  # close 42 nearer 40 (2 ≤ 3)
     assert expected["source"] == "support_1"
-    assert expected["targets"] == ["45", "42"]  # named resistance, then last_close
+    assert expected["targets"] == ["42", "45"]  # ascending: close 42 below res 45
 
 
 def test_levels_numbered_keys_win_over_bare_aliases() -> None:
@@ -530,7 +530,7 @@ def test_ams_sw_buy_with_bare_keys_survives_e2e(
     assert out["action"] == "BUY"
     assert out["entry_zone"] == "40.0"
     assert out["stop"] == "38.000"  # entry x (1 - 5%)
-    assert out["targets"] == ["45", "42"]  # what the brief supplied, renamed
+    assert out["targets"] == ["42", "45"]  # ascending ladder: 42 close, 45 resistance
     assert "no-levels" not in out["_flags"]
     assert "action-lost: no-levels-while-BUY" not in out["_flags"]
 
@@ -1314,3 +1314,20 @@ def test_realistic_depot_load_matches_risk_tests() -> None:
     )
     assert Decimal(depot.cash["EUR"]) == Decimal("1500.00")
     assert depot.position("IFX.DE") is not None
+
+
+def test_targets_ascending_when_brief_order_is_reversed() -> None:
+    """target_1 ≤ target_2 for a BUY regardless of brief key order (S17b).
+
+    Regression: a brief with resistance 50 then last 49.22 produced the
+    ladder ['50', '49.22'] — target_2 below target_1 — because candidates
+    were priority-ordered but never price-sorted.
+    """
+    levels = derive_levels(
+        _market(
+            levels={"support_1": "48.675", "resistance_1": "50", "last": "49.22"},
+            close="49.22",
+        )
+    )
+    assert levels["entry_zone"] == "48.675"
+    assert levels["targets"] == ["49.22", "50"], levels["targets"]
