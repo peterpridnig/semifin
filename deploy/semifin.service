@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+WorkingDirectory=%h/semifin
 ExecStart=%h/semifin/.venv/bin/python %h/semifin/scripts/supervisor.py run --poll 30
 Restart=on-failure
 RestartSec=30
