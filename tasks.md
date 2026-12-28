@@ -31,12 +31,12 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S12 | Supervisor core | gate✓ 551 review✓ (fix-d1) | lane/supervisor · ☑ | b5bb0af / merged a4d1acb |
 | S12b | Runtime-watchlist dynamics | gate✓ 551 review✓ (fix-d1) | lane/supervisor · ☑ | b5bb0af / merged a4d1acb |
 | S15 | Stock backtester (optional, M5) | ☐ | master (serial) | — |
-| S16 | Digest HTML generator + HAL skill §5 | ☐ | lane/s16-digest | — |
-| S17 | Proposal publish flow v2 envelope | ☐ | lane/s17-push | — |
+| S16 | Digest HTML generator + HAL skill §5 | ◐ | lane/s16-digest | — |
+| S17 | Proposal publish flow v2 envelope | ◐ | lane/s17-push | — |
 | S18 | Service runtime (mini-only) + instance lock | ☐ | lane/s18-service | — |
 | S19 | CI gate + `scripts/gate.sh` (ruff+pytest once; mini smoke-only) | ☐ | master (small) | — |
 | S20 | CET clock for user-facing reports (storage stays UTC) | ☐ | master (small) | — |
-| S21 | LEVEL naming contract: pin `support_1`/`resistance_1` in MARK prompt + derive fallback | ☐ | master (small) | — |
+| S21 | LEVEL naming contract: pin `support_1`/`resistance_1` in MARK prompt + derive fallback | ◐ | lane/s21-small | — |
 
 ## Log
 
