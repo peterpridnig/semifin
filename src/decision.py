@@ -354,13 +354,16 @@ def _canonical_levels(levels: dict) -> dict:
     considered only when ``support_1``/``resistance_1`` is absent. A bare
     ``support``/``resistance`` value may be scalar or a list (first entry
     wins) — a level *is renamed*, never extrapolated or averaged (§4.4:
-    levels come from briefs, never invented).
+    levels come from briefs, never invented). Renaming consumes the alias:
+    the bare key is gone from the returned dict either way (C-review fix —
+    a retained bare key re-entered `_above_entry`'s fallback candidates
+    under its own name and yielded duplicated targets for one slot).
     """
     out = dict(levels)
     for bare, numbered in (("support", "support_1"), ("resistance", "resistance_1")):
+        raw = out.pop(bare, None)  # the slot has at most one representation
         if numbered in out:
-            continue
-        raw = out.get(bare)
+            continue  # numbered wins; the bare alias stated the same slot
         value = raw[0] if isinstance(raw, (list, tuple)) and raw else raw
         if value is not None:
             out[numbered] = value
@@ -372,18 +375,21 @@ def _above_entry(
 ) -> list[tuple[str, Decimal]]:
     """Above-entry target candidates: named resistances first, then the rest."""
     candidates: list[tuple[str, Decimal]] = []
-    for name in ("resistance_2", "resistance_1"):
+    seen: set[Decimal] = set()  # one target per price — two keys at the
+    for name in ("resistance_2", "resistance_1"):  # same price are one level
         if name == source:
             continue
         value = _dec(levels.get(name))
-        if value is not None and value > entry:
+        if value is not None and value > entry and value not in seen:
+            seen.add(value)
             candidates.append((name, value))
     if len(candidates) < _MAX_TARGETS:
         for name in sorted(levels):
             if name == source or any(n == name for n, _ in candidates):
                 continue
             value = _dec(levels.get(name))
-            if value is not None and value > entry:
+            if value is not None and value > entry and value not in seen:
+                seen.add(value)
                 candidates.append((name, value))
             if len(candidates) >= _MAX_TARGETS:
                 break
@@ -786,6 +792,14 @@ def assemble(  # noqa: PLR0913, PLR0915, PLR0912 — §4.4 pipeline is one flat,
             # surface in digests, not pass silently (the plain ``no-levels``
             # flag alone hid the AMS.SW demotion).
             flags.append("action-lost: no-levels-while-BUY")
+        action = "HOLD"
+        flags.append("no-levels")
+    elif action in ("BUY", "SELL") and not levels["targets"]:
+        # Same floor, second rung (C-review): the single level the brief
+        # supplied became the entry — entry-only ⇒ no target, no trade
+        # (the schema rightly rejects a targetless BUY/SELL; demote here
+        # where the reason is derivable, not as a schema crash).
+        flags.append("action-lost: no-target-while-BUY")
         action = "HOLD"
         flags.append("no-levels")
     if action in ("BUY", "SELL"):

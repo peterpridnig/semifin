@@ -29,6 +29,7 @@ from src.decision import (
     STOP_OFFSET_PCT,
     WATCH_BAND,
     _apply_gates,
+    _canonical_levels,
     action_for,
     assemble,
     brief_ts,
@@ -450,6 +451,64 @@ def test_levels_list_alias_takes_first_element_never_invented() -> None:
         ]
         is None
     )
+
+
+def test_bare_alias_promotion_consumes_the_slot_no_duplicate_targets() -> None:
+    """C-review fix: the renamed level appears once — a bare alias that was
+    promoted must not also ride along under its own key as a second target
+    candidate (targets were ['45', '45'] for one resistance slot)."""
+    levels = derive_levels(
+        _market(
+            levels={
+                "support": "40.0",  # becomes the entry (near close 41)
+                "resistance": "45.0",  # single resistance slot
+            },
+            quote={"price": "41.0", "currency": "EUR"},
+            close="41.0",
+        )
+    )
+    assert levels["source"] == "support_1"
+    assert levels["targets"] == ["45"]
+
+
+def test_bare_alias_drops_when_numbered_wins_same_slot() -> None:
+    # Both forms for resistance: numbered decides entry-adjacent candidates;
+    # the losing bare alias is consumed (no ghost 48.0 target from it).
+    levels = _market(
+        levels={
+            "support_1": "40.0",
+            "resistance_1": "45.0",
+            "support": "43.0",
+            "resistance": "48.0",
+        }
+    )
+    derived = derive_levels(levels)
+    assert derived["entry_zone"] == "40.0"
+    assert "48" not in derived["targets"]
+    assert "resistance" not in _canonical_levels(levels["levels"])
+    assert "support" not in _canonical_levels(levels["levels"])
+
+
+def test_resistance_only_brief_demotes_to_hold_not_schema_crash(
+    cfg: dict, conn: sqlite3.Connection
+) -> None:
+    """C-review fix: a single level that becomes the entry leaves no target;
+    the §4.4 floor must demote to HOLD (visible flag) instead of letting the
+    schema's 'BUY/SELL require ≥ 1 target' abort the propose cycle."""
+    mono = _market(levels={"resistance_1": "45.0"})
+    out, _ = assemble(
+        "MXL",
+        _briefs(market=mono),
+        now=NOW,
+        depot=_depot(),
+        risk_cfg=cfg,
+        conn=conn,
+        force=True,
+    )
+    assert out is not None
+    assert out["action"] == "HOLD"
+    assert "action-lost: no-target-while-BUY" in out["_flags"]
+    assert "no-levels" in out["_flags"]
 
 
 def test_ams_sw_buy_with_bare_keys_survives_e2e(
