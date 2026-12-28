@@ -31,12 +31,13 @@ def _score_of(proposal: dict[str, Any]) -> str:
     return str(proposal.get("_score", "?"))
 
 
-def render(  # noqa: PLR0915 — one flat §8.2 rendering pass
+def render(  # noqa: PLR0915, PLR0912 — one flat §8.2 rendering pass
     proposal: dict[str, Any],
     gate_results: list[Any] | None = None,
     briefs: dict[str, object] | None = None,
     *,
     short: bool = False,
+    proposal_id: int | None = None,
 ) -> str:
     """Markdown for one proposal (§8.2 "Depot & risk" + DISCLAIMER).
 
@@ -51,6 +52,10 @@ def render(  # noqa: PLR0915 — one flat §8.2 rendering pass
         short: one-liner form — ``SYM ACTION score=…`` — for HOLD-only
             cycle notes (§4.4; *where* the one-liner goes stays the
             caller's business; the renderer only shapes it).
+        proposal_id: numeric proposals-row id. When given, a
+            ``PROPOSAL-ID: <id>`` line follows the head — the §5.2 push
+            fire-discipline key (``pushed_<proposal_id>``), without which
+            every same-day proposal shares one dedupe id.
     """
     if short:
         return (
@@ -64,6 +69,9 @@ def render(  # noqa: PLR0915 — one flat §8.2 rendering pass
     action = proposal.get("action", "?")
     # S20: the head ts is user-facing — rendered local, storage stays UTC
     lines.append(f"# Proposal {symbol} — {ts_local(proposal.get('created_ts')) or '?'}")
+    if proposal_id is not None:
+        lines.append("")
+        lines.append(f"PROPOSAL-ID: {int(proposal_id)}")
     lines.append("")
     lines.append(
         f"**Action:** {action} · score {_score_of(proposal)} · "

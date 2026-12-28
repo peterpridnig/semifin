@@ -809,10 +809,13 @@ class Supervisor:
                 / f"{str(proposal['created_ts'])[:10]}-{symbol}.md"
             )
             file_path.parent.mkdir(parents=True, exist_ok=True)
-            file_path.write_text(
-                propose.render(proposal, gate_results, briefs), encoding="utf-8"
-            )
             row_id = propose._write_proposal_row(self.conn, proposal, gate_results)
+            # The §5.2 push key: write after the row insert so the rendered
+            # file carries PROPOSAL-ID (per-proposal fire-discipline dedupe).
+            file_path.write_text(
+                propose.render(proposal, gate_results, briefs, proposal_id=row_id),
+                encoding="utf-8",
+            )
             propose.supersede_open_proposals(self.conn, symbol, row_id)
             written.append((symbol, str(proposal["action"]), file_path))
         return written

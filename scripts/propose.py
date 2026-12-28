@@ -680,6 +680,13 @@ def _run_build(args) -> int:
         file_path.parent.mkdir(parents=True, exist_ok=True)
         file_path.write_text(render(proposal, gate_results, briefs), encoding="utf-8")
         row_id = _write_proposal_row(conn, proposal, gate_results)
+        # The §5.2 push key: the rendered file carries the proposals-row id
+        # so openpaw_send's fire discipline dedupes per proposal, not per
+        # head-date (without it, same-day rebuilds share one pushed id).
+        file_path.write_text(
+            render(proposal, gate_results, briefs, proposal_id=row_id),
+            encoding="utf-8",
+        )
         superseded = supersede_open_proposals(conn, symbol, row_id)
         written.append((symbol, proposal["action"], file_path))
         if superseded:

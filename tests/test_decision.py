@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -853,6 +854,27 @@ def test_renderer_full_document(
     assert DISCLAIMER in text  # verbatim schemas.DISCLAIMER at the end
 
 
+def test_renderer_embeds_proposal_id_line(
+    cfg: dict, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§5.2 push key: PROPOSAL-ID: <row id> right after the head line.
+
+    Without the id line, openpaw_send's fire-discipline falls back to
+    ``<SYM>_<head-date>`` and every same-day proposal shares one dedupe
+    key — a rebuilt proposal can then never be pushed.
+    """
+    out, gates, briefs = _buy_proposal(cfg, conn)
+    with_id = render(out, gates, briefs, proposal_id=42)
+    lines = with_id.splitlines()
+    assert lines[0].startswith("# Proposal MXL —")
+    assert lines[2] == "PROPOSAL-ID: 42"  # blank line between head and id
+    # absent id ⇒ the plain head shape, unchanged (older callers)
+    without_id = render(out, gates, briefs)
+    plain = without_id.splitlines()
+    assert plain[2] == "**Action:** BUY · score 0.710 · confidence 0.7667"
+    assert "PROPOSAL-ID" not in without_id
+
+
 def test_renderer_hold_one_liner() -> None:
     out = {
         "symbol": "IFX.DE",
@@ -920,7 +942,11 @@ def test_propose_buy_writes_md_and_row(
         rows = check.execute(
             "SELECT symbol, action, target_1, size_hint FROM proposals"
         ).fetchall()
+        (row_id,) = check.execute("SELECT id FROM proposals").fetchone()
     assert rows == [("IFX.DE", "BUY", "45", "150")]
+    # §5.2 push key: the rendered file carries the id the row actually got
+    m = re.search(r"^PROPOSAL-ID: (\d+)$", text, re.MULTILINE)
+    assert m and int(m.group(1)) == row_id
 
 
 def test_propose_hold_only_cycle_note(
