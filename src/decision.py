@@ -33,7 +33,11 @@ resistance_1 level nearest the last close. The close comes from the brief
 payload echo fields ``quote.price`` / ``close`` (§4.1 MARK prompt); when
 absent, the first available of support_1/resistance_1 stands in
 (documented choice — nothing is invented). No level at all means the
-deterministic floor demotes the action to HOLD with a ``no-levels`` flag.
+deterministic floor demotes the action to HOLD with a ``no-levels`` flag
+(a demoted BUY also carries ``action-lost: no-levels-while-BUY`` so the
+demotion surfaces in digests). Bare ``support``/``resistance`` keys are
+promoted to ``support_1``/``resistance_1`` when the numbered key is absent
+(aliases only — never invented levels); numbered keys win.
 Stop = entry x (1 + STOP_OFFSET_PCT), STOP_OFFSET_PCT = -5% (inside the
 R4 sanity band -20%..+2%). Targets = resistance levels above the entry,
 max 2, ascending.
@@ -303,9 +307,18 @@ def derive_levels(payload: dict | None) -> dict[str, Any]:
     No level at all ⇒ ``entry_zone`` is None (caller demotes to HOLD with
     a ``no-levels`` flag). Returns ``{"entry_zone", "stop", "targets",
     "source"}`` with decimal-string money.
+
+    Degrade-tolerant alias fallback (S21): LLM briefs sometimes name the
+    level keys inconsistently (bare ``support``/``resistance``, scalar or
+    list-of-values). When the numbered key is absent, its bare alias is
+    promoted under the numbered name — **renaming only what the brief
+    actually supplied, never inventing levels** (§4.4). Numbered keys win
+    when both forms are present.
     """
     payload = payload if isinstance(payload, dict) else {}
-    levels = payload.get("levels") if isinstance(payload.get("levels"), dict) else {}
+    levels = _canonical_levels(
+        payload.get("levels") if isinstance(payload.get("levels"), dict) else {}
+    )
     quote = payload.get("quote") if isinstance(payload.get("quote"), dict) else {}
     close = _dec(quote.get("price")) or _dec(payload.get("close"))
     support = _dec(levels.get("support_1"))
@@ -332,6 +345,26 @@ def derive_levels(payload: dict | None) -> dict[str, Any]:
         "targets": targets,
         "source": source,
     }
+
+
+def _canonical_levels(levels: dict) -> dict:
+    """Promote bare level aliases under their numbered contract names (S21).
+
+    Numbered keys win when both forms are present; the bare alias is
+    considered only when ``support_1``/``resistance_1`` is absent. A bare
+    ``support``/``resistance`` value may be scalar or a list (first entry
+    wins) — a level *is renamed*, never extrapolated or averaged (§4.4:
+    levels come from briefs, never invented).
+    """
+    out = dict(levels)
+    for bare, numbered in (("support", "support_1"), ("resistance", "resistance_1")):
+        if numbered in out:
+            continue
+        raw = out.get(bare)
+        value = raw[0] if isinstance(raw, (list, tuple)) and raw else raw
+        if value is not None:
+            out[numbered] = value
+    return out
 
 
 def _above_entry(
@@ -683,7 +716,7 @@ def _pre_gate(  # noqa: PLR0913, PLR0917 — assembly inputs are one flat builde
     return pre, risks
 
 
-def assemble(  # noqa: PLR0913, PLR0915 — §4.4 pipeline is one flat, typed call
+def assemble(  # noqa: PLR0913, PLR0915, PLR0912 — §4.4 pipeline is one flat, typed call
     symbol: str,
     briefs: dict[str, object] | None,
     now: now_factory,
@@ -748,6 +781,11 @@ def assemble(  # noqa: PLR0913, PLR0915 — §4.4 pipeline is one flat, typed ca
     if levels["entry_zone"] is None:
         # §4.4 deterministic floor: no levels from the brief ⇒ HOLD, never
         # invented — BUY/SELL lose their level keys for the schema.
+        if action == "BUY":
+            # S21 visibility: a BUY score dying at the no-levels floor must
+            # surface in digests, not pass silently (the plain ``no-levels``
+            # flag alone hid the AMS.SW demotion).
+            flags.append("action-lost: no-levels-while-BUY")
         action = "HOLD"
         flags.append("no-levels")
     if action in ("BUY", "SELL"):

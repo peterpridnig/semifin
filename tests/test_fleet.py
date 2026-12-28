@@ -177,6 +177,21 @@ def test_market_prompt_decimal_safety() -> None:
     assert p["history_tail"][0]["close"] == "41.80"  # Decimal str, exact scale
 
 
+def test_market_prompt_pins_level_key_contract() -> None:
+    """S21: the MARK prompt names the exact level keys — the LLM must not
+    invent bare/descriptive names (only IFX.DE reached the proposal table
+    because other symbols' briefs used ``support``/``resistance`` etc.)."""
+    p = market_prompt(
+        "AMS.SW", _quote("AMS.SW"), _history("AMS.SW"), None, BASE.isoformat()
+    )
+    task = p["task"]
+    for key in ("support_1", "support_2", "resistance_1", "resistance_2", "last_close"):
+        assert key in task, f"prompt must pin level key {key}"
+    assert "no other level keys" in task
+    assert "range_high/recent_high" in task  # descriptive names are named & barred
+    assert "'support'/'resistance'" in task  # bare names are named & barred
+
+
 # --- agent loop: schema-reject burn stop (runtime plan §4) --------------------------
 
 

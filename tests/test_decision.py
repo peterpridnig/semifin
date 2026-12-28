@@ -373,6 +373,109 @@ def test_no_levels_demotes_to_hold_with_flag(
         )
 
 
+def test_no_levels_buy_score_carries_action_lost_flag(
+    cfg: dict, conn: sqlite3.Connection
+) -> None:
+    """S21: a BUY score with no levels demotes AND raises the visibility flag."""
+    out, _ = assemble(
+        "MXL",
+        _briefs(market=_market(levels={})),
+        now=NOW,
+        depot=_depot(),
+        risk_cfg=cfg,
+        conn=conn,
+        force=True,
+    )
+    assert out is not None
+    assert out["_score"] == "0.710"  # BUY band (0.45 + 0.18 + 0.08)
+    assert out["action"] == "HOLD"
+    assert "no-levels" in out["_flags"]
+    assert "action-lost: no-levels-while-BUY" in out["_flags"]
+
+
+# --------------------------------------------------------------------------- #
+# S21 level naming fallback: bare support/resistance → numbered contract keys  #
+# --------------------------------------------------------------------------- #
+
+# All three shapes carry the same last_close aux key so the derived dicts
+# must compare equal wholesale (fallback renames, never rewrites).
+_BARE_NUMBERED: dict[str, dict[str, Any]] = {
+    "scalars": {"support": "40.0", "resistance": "45.0", "last_close": "42.0"},
+    "lists": {
+        "support": ["40.0"],
+        "resistance": ["45.0", "50.0"],
+        "last_close": "42.0",
+    },
+    "numbered": {"support_1": "40.0", "resistance_1": "45.0", "last_close": "42.0"},
+}
+
+
+def test_levels_bare_aliases_match_numbered_form() -> None:
+    """Bare support/resistance (scalar and list) yield the numeric levels."""
+    expected = derive_levels(_market(levels=_BARE_NUMBERED["numbered"]))
+    for shape in ("scalars", "lists"):
+        derived = derive_levels(_market(levels=dict(_BARE_NUMBERED[shape])))
+        assert derived == expected, f"bare-{shape} form diverges from numbered"
+    assert expected["entry_zone"] == "40.0"  # close 42 nearer 40 (2 ≤ 3)
+    assert expected["source"] == "support_1"
+    assert expected["targets"] == ["45", "42"]  # named resistance, then last_close
+
+
+def test_levels_numbered_keys_win_over_bare_aliases() -> None:
+    # Both forms present ⇒ the numbered contract keys decide (entry 40, not 43).
+    levels = derive_levels(
+        _market(
+            levels={
+                "support_1": "40.0",
+                "resistance_1": "45.0",
+                "support": "43.0",
+                "resistance": "48.0",
+            }
+        )
+    )
+    assert levels["source"] == "support_1"
+    assert levels["entry_zone"] == "40.0"
+
+
+def test_levels_list_alias_takes_first_element_never_invented() -> None:
+    # A multi-element list uses its FIRST value as the level — the second
+    # entry ("50.0") is not smuggled in as a target (rename only, no invention).
+    levels = derive_levels(_market(levels=_BARE_NUMBERED["lists"]))
+    assert levels["entry_zone"] == "40.0"
+    assert "50" not in levels["targets"]
+    # Descriptive keys are NOT aliases: nothing is promoted from them.
+    assert (
+        derive_levels(_market(levels={"range_high": "50.0", "recent_high": "49.0"}))[
+            "entry_zone"
+        ]
+        is None
+    )
+
+
+def test_ams_sw_buy_with_bare_keys_survives_e2e(
+    cfg: dict, conn: sqlite3.Connection
+) -> None:
+    """AMS.SW regression (S21 root cause): BUY score + bare level keys must
+    survive the no-levels floor to a BUY proposal."""
+    ams = _market(symbol="AMS.SW", levels=_BARE_NUMBERED["scalars"])
+    out, _ = assemble(
+        "AMS.SW",
+        _briefs(market=ams),
+        now=NOW,
+        depot=_depot(),
+        risk_cfg=cfg,
+        conn=conn,
+        force=True,
+    )
+    assert out is not None
+    assert out["action"] == "BUY"
+    assert out["entry_zone"] == "40.0"
+    assert out["stop"] == "38.000"  # entry x (1 - 5%)
+    assert out["targets"] == ["45", "42"]  # what the brief supplied, renamed
+    assert "no-levels" not in out["_flags"]
+    assert "action-lost: no-levels-while-BUY" not in out["_flags"]
+
+
 # --------------------------------------------------------------------------- #
 # §8.1 size hint                                                               #
 # --------------------------------------------------------------------------- #
