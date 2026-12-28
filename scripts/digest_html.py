@@ -31,6 +31,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import html
 import re
 import sqlite3
 import sys
@@ -446,9 +447,24 @@ def _e(value: object) -> str:
 
 
 def _table(headers: list[str], rows: list[list[str]]) -> str:
+    """Single escape point for table cells — callers must pass RAW values.
+
+    Pre-escaping in callers double-escapes '&' already turned into '&amp;'
+    by that earlier pass (e.g. 'moved: x -&gt; y' → '-&amp;gt;'), which is
+    what leaked onto a published digest page. Callers that still pre-escape
+    are healed here: a cell that itself contains '&amp;' is unescaped once,
+    then escaped exactly once.
+    """
     head = "".join(f"<th>{_e(h)}</th>" for h in headers)
+
+    def _cell(c: str) -> str:
+        text = str(c)
+        if "&amp;" in text or "&lt;" in text or "&gt;" in text:
+            text = html.unescape(text)
+        return _esc_html(text)
+
     body = "".join(
-        "<tr>" + "".join(f'<td class="wrap">{_e(c)}</td>' for c in cells) + "</tr>"
+        "<tr>" + "".join(f'<td class="wrap">{_cell(c)}</td>' for c in cells) + "</tr>"
         for cells in rows
     )
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
@@ -530,13 +546,15 @@ def _card_bias_drift(data: dict) -> str:
     if not data["drift"]:
         return "<p class='quiet'>no market briefs inside the 24 h window</p>"
     headers = ["symbol", "briefs_24h", "first", "last", "drift"]
+    # raw values — _table escapes each cell exactly once (double-escaping
+    # any pre-escaped caller is how 'moved: x -&amp;gt; y' reached the page)
     rows = [
         [
-            _e(r["symbol"]),
+            str(r["symbol"]),
             str(r["briefs_24h"]),
-            _e(r["first_bias"]),
-            _e(r["last_bias"]),
-            _e(r["drift"]),
+            str(r["first_bias"]),
+            str(r["last_bias"]),
+            str(r["drift"]),
         ]
         for r in data["drift"]
     ]
