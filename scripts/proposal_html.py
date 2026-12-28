@@ -210,12 +210,21 @@ def _brief_rows(md: str) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     in_briefs = False
     for line in _between(md, "Briefs", "Risks").splitlines():
-        if line.strip().startswith("- **"):
-            label = line.strip()[3:].split("**", 1)[0]
-            out.append((label, line.strip()[len(f"- **{label}** (") :].rstrip(")")))
+        stripped = line.strip()
+        if stripped.startswith("- **"):
+            label = stripped[3:].split("**", 1)[0]
+            # "- **label** (ts): rest" — walk the real markers instead of a
+            # fixed-width slice (the width shifted when a wrapped line
+            # merged: labels/parens are variable, never hard-code offsets)
+            after_label = stripped[3 + len(label) + 2 :]  # past "**"
+            if after_label.startswith("("):
+                after_label = after_label[1:]
+            _ts, sep, rest = after_label.partition(")")
+            value = rest.strip(" :") if sep else after_label
+            out.append((label, value))
             in_briefs = True
-        elif in_briefs and line.strip().startswith("  ") and out:
-            out[-1] = (out[-1][0], out[-1][1] + " " + line.strip())
+        elif in_briefs and stripped.startswith("  ") and out:
+            out[-1] = (out[-1][0], out[-1][1] + " " + stripped)
     return out
 
 
