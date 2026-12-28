@@ -59,3 +59,7 @@ max-args = 8
     "PLR0912", "PLR0915", "PLW0603", "E501", "UP041",
 ]
 "scripts/openpaw_send.py" = ["E501", "PLR2004", "SIM105", "PLR0912", "PLR0915"]
+# anatomy: geometry constants W/H/L/R/T/B are SVG-axis vocabulary (upper-case
+# by definition); PLC0415/PLR2004: local render imports + small-window guards
+"scripts/proposal_anatomy.py" = ["N806", "PLR2004", "PLC0415", "RUF001"]
+"tests/test_proposal_anatomy.py" = ["PLW2901"]

@@ -60,6 +60,15 @@ from scripts.styles import escape_html, page_shell
 from src.db import default_path
 from src.display_time import ts_local
 
+try:  # S22 anatomy: store-backed; any defect ⇒ section omitted (page safe)
+    from scripts import proposal_anatomy
+
+    _anatomy_data = proposal_anatomy.anatomy_data
+    _anatomy_html = proposal_anatomy.anatomy_section_html
+except ImportError:  # pragma: no cover — keeps the explainer self-contained
+    _anatomy_data = None
+    _anatomy_html = None
+
 
 def _read_text(path: Path) -> str | None:
     """File read or None (OSError-safe — the explainer must stay reachable)."""
@@ -188,6 +197,14 @@ footer p { margin: 0.35rem 0; }
             font-weight: 600; }
 .back-btn:hover { background: var(--soft); }
 main { max-width: 860px; margin: 0 auto; padding: 0; }
+.anatomy-chart svg { display: block; width: 100%; height: auto; }
+.anatomy-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 14px;
+                  padding: 0; margin: 10px 0 4px; font-size: 12.5px;
+                  color: var(--muted); }
+.anatomy-legend .swatch { display: inline-block; width: 18px; height: 3px;
+                          border-radius: 2px; vertical-align: middle;
+                          margin-right: 6px; }
+td.mark { text-align: center; font-size: 15px; }
 """
 
 _ID_LINE_RE = re.compile(r"PROPOSAL-ID:\s*(\S+)", re.MULTILINE)
@@ -422,6 +439,36 @@ def fmt2(value: object) -> str:
 # --- HTML rendering --------------------------------------------------------------
 
 
+def _anatomy_card_html(p: ParsedProposal) -> str | None:
+    """Anatomy section (S22): candles + proposal levels, or ``None``.
+
+    Levels come from the proposal markdown only; bars come from the
+    per-symbol candle store via :mod:`scripts.proposal_anatomy`. Any miss
+    ⇒ ``None`` — the page renders exactly as before.
+    """
+    if _anatomy_data is None or _anatomy_html is None:
+        return None
+    if p.action not in ("BUY", "SELL"):  # HOLD carries no levels to place
+        return None
+    try:  # candles dir is a local read; keep it inside the same try
+        dir_ = Path(default_candles_dir())
+        data = _anatomy_data(
+            p.symbol,
+            p.entry_zone or None,
+            p.stop or None,
+            [t for t in p.targets if t],
+            dir_,
+        )
+    except Exception:
+        return None
+    return _anatomy_html(data)
+
+
+def default_candles_dir() -> str:
+    """Repo candle-store directory (``data/candles``)."""
+    return str(REPO_ROOT / "data" / "candles")
+
+
 def render_html(md: str, css: str = _PROPOSAL_CSS) -> str:
     """One rendered proposal markdown → the full standalone HTML document.
 
@@ -456,6 +503,9 @@ def render_html(md: str, css: str = _PROPOSAL_CSS) -> str:
     parts.append(_risks_citations_html(p))
     parts.append(SECTION_MARKERS["derivations"])
     parts.append(_derivations_html(p))
+    anatomy = _anatomy_card_html(p)  # S22: None ⇒ omitted silently
+    if anatomy:
+        parts.append(anatomy)
     parts.append('<h2 id="verbatim-proposal">Verbatim proposal (durable record)</h2>')
     parts.append(SECTION_MARKERS["verbatim-proposal"])
     parts.append(_verbatim_details_html(md))
