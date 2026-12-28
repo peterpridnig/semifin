@@ -381,3 +381,17 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   ascending, regression test pins the case (2b0bf7c). Gate 695 → **696**
   (mini: pull + gate 696 + ruff green, `systemctl --user restart
   semifin` → active, NEWS/SECTOR/PROPOSAL heartbeats ok after restart).
+- 2026-12-28 — **Skill-sync gap found and fixed (HAL side)**: HAL's
+  `skills/semifin/SKILL.md` still described the tmux supervisor session
+  (it documents state as of 2026-12-25; S18 systemd cutover came later)
+  and predates both S16 and S17b. Repo-side division of labor confirmed
+  from the sources: **generation is repo-side** — digest =
+  `scripts/digest_html.py` (S16, runs mode=ro; HAL fetches + publishes +
+  mails, runlist = audit/fallback), proposal HTML =
+  `scripts/proposal_html.py` inside the `openpaw_send.py` v2 envelope
+  (HAL does exactly two actions: publish + mail full body). Gap: the
+  S16 doc contract referenced a `run-once digest-html` CLI kind that was
+  never implemented (RUN_KINDS lacks it); the generator itself runs
+  fine directly (`scripts/digest_html.py`, verified on mini). HAL skill
+  update for tmux→systemd + generator flow goes through HAL's chat
+  pipeline (its gates) — requested there, not edited out-of-band.
