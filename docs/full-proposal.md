@@ -1240,12 +1240,17 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
   *Landed 2026-12-28:* lock = kv `instance_lock_ts` (RFC-3339 UTC, renewed
   every 60 s by `run_forever`; stale >180 s ⇒ takeover; malformed/naive
   ⇒ stale) + CLI `run` refusal (exit 2) + dead-letter
-  `instance-lock-refused`; unit + install script on mini (installed,
-  **not** enabled — tmux loop remains the live host until the supervised
-  cutover); runbook §1 cutover steps + §7 service-first liveness.
-  *Still open (cutover):* the live tmux→service switch itself with the
-  kill-test — deliberately not done in this window (supervisor mid-week,
-  budget near ceiling); the deploy kit + runbook are ready for it.
+  `instance-lock-refused`; unit + install script on mini; runbook §1
+  cutover steps + §7 service-first liveness.
+  *Cutover landed 2026-12-28 (bd27850 + b457625):* tmux killed, service
+  enabled+started, then took over after the kill-window. Cutover exposed
+  and fixed the **double-acquire loop** (CLI `_run_locked` claimed the
+  lock, its own fresh ts then refused `run_forever`'s second acquire →
+  restart churn): the CLI pre-check now probes `claim=False` (read-only)
+  and `run_forever` performs the single claim. Evidence: service active
+  on mini (PID 73839), waves firing (PROPOSAL/SECTOR ok), lock renewed
+  60 s cadence; kill-test = SIGKILL → auto-restart + stale-window
+  takeover within ~2 min.
 
 *(S14 holdings ledger as originally deferred is superseded by S08c: depot +
 risk land early — `config/depot.yaml` primary, `holdings` table as merged

@@ -34,7 +34,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S16 | Digest HTML generator + HAL skill §5 | ☑ | master (lane/s16-digest merged) · ☑ | 7209837 / merged 8c7935c |
 | S17 | Proposal publish flow v2 envelope | ☑ | master (lane/s17-push merged) · ☑ | 80fcd81 / merged bcdffb6 |
 | S17b | Pub-name timestamp + full-proposal mail + back-btn | ☑ | master · ☑ | ddbac30 + 5206606 |
-| S18 | Service runtime (mini-only) + instance lock | ◐ | master (deploy kit on mini; cutover pending) | 20f8758 + b380040 + e89238c |
+| S18 | Service runtime (mini-only) + instance lock | ☑ | master (deploy kit + live cutover) · ☑ | 20f8758 + b380040 + e89238c + bd27850 + b457625 |
 | S19 | CI gate + `scripts/gate.sh` (ruff+pytest one interpreter) | ☑ | master (CI gate.yml) · ☑ | 35c741b / 0a9e7a9 / 6f3855d |
 | S20 | CET clock for user-facing reports (storage stays UTC) | ☑ | master · ☑ | 6f3855d |
 | S21 | LEVEL naming contract: pin `support_1`/`resistance_1` in MARK prompt + derive fallback | ☑ | master (lane/s21-small merged) · ☑ | ad31756 / merged 5a02c74 |
@@ -47,7 +47,22 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   `instance-lock-refused`), systemd user unit + mini-only install
   script (`deploy/`, install does NOT enable/start), runbook §1
   cutover + §7 service-first liveness. Deployed to mini (unit
-  installed, tmux loop untouched). **Cutover itself still open**
+  installed, tmux loop untouched). **Cutover still open** at this point.
+- 2026-12-28 (S18 cutover) — tmux killed, `systemctl --user enable
+  --now semifin` (bd27850 signal-clean stop landed pre-cutover). The
+  service entered a restart-loop: each ~180 s takeover attempt claimed
+  the lock via the CLI pre-check (`_run_locked`) writing a fresh ts,
+  then `run_forever`'s own acquire refused against that self-written
+  ts (exit 2 → Restart=30 s → loop; no supervisor live since ~12:35Z).
+  Root cause = double acquisition; **fix b457625** — the CLI pre-check
+  now probes `claim=False` (read-only, never writes) and
+  `run_forever` makes the single claim; suite 679 → **681 passed**.
+  Mini pulled, service took over at 12:25:28Z (after the pre-fix ts
+  aged out): PROPOSAL/SECTOR waves fired, lock renew advance verified
+  (60 s cadence). Kill-test: SIGKILL → without lock release the stale
+  window elapses and a fresh PID (73839) auto-takes-over (~2 min,
+  restarts every 30 s meanwhile) — matches the runbook §1 contract.
+  Service is now the production host; tmux stays the manual fallback.
   (supervised: stop tmux → enable --now → kill-test). Suite
   670 → **678 passed**. 20f8758, b380040, e89238c.
 - 2026-12-28 (S17b follow-up) — `_html_payload` pub-dir lookup now
