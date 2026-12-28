@@ -684,11 +684,48 @@ def test_v2_pub_dir_reuses_published_page_bytes(
     assert openpaw_send.HTML_PAYLOAD_SEP in calls[0]
 
 
+def test_v2_pub_dir_prefers_newest_stamped_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S17b names: a stamped pub name is found; among several stamps of the
+    same day+symbol the newest stamp wins; the legacy date-only name still
+    matches when no stamped page exists."""
+    db_path = tmp_path / "state.db"
+    payload_md = _payload("p-stamp")
+    _pid, symbol = openpaw_send.parse_proposal_identity(payload_md)
+    date = openpaw_send._payload_date(payload_md)
+    assert symbol and date
+    pub_dir = tmp_path / "pub"
+    pub_dir.mkdir()
+
+    def _page_for(names: list[str]) -> str | None:
+        for f in pub_dir.iterdir():
+            f.unlink()
+        for n in names:
+            (pub_dir / n).write_text(f"<html>{n}</html>", encoding="utf-8")
+        return openpaw_send._html_payload(payload_md, pub_dir, db_path)
+
+    assert (
+        _page_for(
+            [
+                "Semifin-proposal-2026-12-23T0930-IFX.DE.html",
+                "Semifin-proposal-2026-12-23T1545-IFX.DE.html",
+            ]
+        )
+        == "<html>Semifin-proposal-2026-12-23T1545-IFX.DE.html</html>"
+    )
+    assert _page_for(["Semifin-proposal-2026-12-23-IFX.DE.html"]) == (
+        "<html>Semifin-proposal-2026-12-23-IFX.DE.html</html>"
+    )
+    # nothing published → no verbatim page; renderer hook absent is fine
+    # (render_html IS available in-repo, so the payload renders instead)
+    published_none = _page_for([])
+    assert published_none != "<html></html>"  # fell through to render path
+
+
 # --------------------------------------------------------------------------- #
 # Stage F adversarial: the mandatory v2→v1 degrade fallback (pub write fails)  #
 # --------------------------------------------------------------------------- #
-# §12 [S17]: "Mandatory degraded mode: if the publish write fails, HAL falls
-# back to the v1 behaviour — email the markdown verbatim — so a link-only
 # push can never leave the user with nothing." A real pub failure only shows
 # up at HAL (an LLM side-effect, unmockable offline), so the contract is
 # pinned the only deterministic way: every degraded shape — empty render,

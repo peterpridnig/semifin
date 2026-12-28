@@ -399,9 +399,13 @@ def _html_payload(
     if not symbol or date is None:
         return None
     if pub_dir is not None:  # (1): already-published page wins verbatim
-        published = _read_text(pub_dir / f"Semifin-proposal-{date}-{symbol}.html")
-        if published is not None:
-            return published
+        # S17b: names carry a time stamp (`…T<hhmm>-…`); match any stamp
+        # (newest wins) plus the legacy stamp-less date-only name.
+        candidates = sorted(pub_dir.glob(f"Semifin-proposal-{date}*-{symbol}.html"))
+        if candidates:
+            published = _read_text(candidates[-1])
+            if published is not None:
+                return published
     if render_html is None or parse_md_for_html is None:
         return None
     # richest markdown wins: file / DB row first (authoritative rendered
