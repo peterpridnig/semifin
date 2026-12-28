@@ -24,3 +24,6 @@ Additionally, for this repository:
   the mini pc (`ssh mini-opeter`, user `opeter`), folder
   `/home/opeter/semifin` — pull the pushed commits there, run the checks,
   and restart the supervisor loop (`tmux` session `semifin`, user `opeter`).
+- **HAL (OpenPaw bot):** raspi0-opeter is the current and only bot host —
+  never consult mini for anything bot-related (its `~/openpaw` mirror is
+  stale).

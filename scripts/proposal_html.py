@@ -56,7 +56,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.styles import BASE_CSS, escape_html, page_shell
+from scripts.styles import escape_html, page_shell
 from src.db import default_path
 from src.display_time import ts_local
 
@@ -109,6 +109,86 @@ DATA_LABEL = "derived from the proposal's own numbers - nothing recomputed"
 SUBJECT_TEMPLATE = "SemiFin proposal {symbol} ready · {date}"
 
 # --- markdown shaping ----------------------------------------------------------
+
+#: Proposal-specific stylesheet — the user-approved plain-language explainer
+#: design (session reference ``proposal-2026-12-25-IFX.DE.html``, user
+#: request 2026-12-28: "polish and beautify your output so it looks closer
+#: to" that page). Same palette family as the approved digest design
+#: (S16b) so hub pages read as one system; the page SHELL (doctype,
+#: back-to-hub pill) still comes from scripts.styles.
+_PROPOSAL_CSS: str = """
+:root {
+  --bg: #f4f6f8; --card: #ffffff; --ink: #1c2733; --muted: #61707d;
+  --green: #1a7f4b; --green-bg: #e6f4ec; --red: #b3261e; --red-bg: #fbeae9;
+  --amber: #9a6b00; --amber-bg: #fdf3d7; --blue: #1a5276; --blue-bg: #e8f0f7;
+  --line: #dde4ea; --soft: #eef4fb; --accent: #1a5276;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px 16px 48px; background: var(--bg);
+       font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+       color: var(--ink); line-height: 1.5; }
+h1 { margin: 0 0 4px; font-size: 26px; }
+h2 { margin: 0.2rem 0 10px; font-size: 17px; }
+.sub { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+        padding: 18px 20px; margin-bottom: 16px; }
+.card h2 { margin: 0 0 10px; font-size: 17px; }
+.big { font-size: 30px; font-weight: 700; margin: 4px 0; }
+.unit { font-size: 16px; color: var(--muted); font-weight: 400; }
+.muted { color: var(--muted); font-size: 13.5px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12.5px;
+     text-transform: uppercase; letter-spacing: .03em; padding: 6px 8px;
+     border-bottom: 1px solid var(--line); }
+td { padding: 7px 8px; border-bottom: 1px solid #eef2f5; vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+.pill { display: inline-block; padding: 2px 10px; border-radius: 999px;
+        font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.ok { background: var(--green-bg); color: var(--green); }
+.warn { background: var(--amber-bg); color: var(--amber); }
+.bad { background: var(--red-bg); color: var(--red); }
+.info { background: var(--blue-bg); color: var(--blue); }
+.up { color: var(--green); font-weight: 700; }
+.down { color: var(--red); font-weight: 700; }
+.numbers { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.num { flex: 1 1 150px; background: #f8fafc; border: 1px solid var(--line);
+       border-radius: 8px; padding: 12px 14px; }
+.num .label { font-size: 12.5px; color: var(--muted); }
+.num .val { font-size: 20px; font-weight: 700; margin-top: 2px; }
+.num .val.small { font-size: 14px; font-weight: 600; }
+.ladder { list-style: none; margin: 12px 0 0; padding: 0; }
+.ladder li { display: flex; align-items: baseline; gap: 10px;
+             padding: 9px 12px; margin: 6px 0; border-radius: 8px; font-size: 14.5px; }
+.ladder .price { font-size: 18px; font-weight: 700; min-width: 78px; }
+.ladder .tag { font-size: 12px; color: var(--muted); margin-left: auto;
+               white-space: nowrap; }
+.t1 { background: var(--green-bg); } .t1 .price { color: var(--green); }
+.t2 { background: #eef8f2; } .t2 .price { color: var(--green); }
+.en { background: var(--blue-bg); } .en .price { color: var(--blue); }
+.st { background: var(--red-bg); } .st .price { color: var(--red); }
+details {
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); margin: 0.8rem 0;
+}
+summary {
+  cursor: pointer; padding: 0.7rem 1.1rem; font-weight: 600;
+  list-style-position: outside;
+}
+details[open] > .details-body { padding: 0.4rem 1.1rem 1rem; }
+code { font-size: 0.92em; background: var(--soft); border-radius: 4px;
+       padding: 0.1em 0.35em; overflow-wrap: anywhere; }
+footer { color: var(--muted); font-size: 12.5px; text-align: center;
+         margin-top: 24px; }
+footer p { margin: 0.35rem 0; }
+/** page_shell layout: center the approved design's wrap column */
+.back-btn { display: inline-flex; align-items: center; gap: 0.4rem;
+            margin: 0 0 8px; padding: 0.45rem 0.9rem; background: var(--card);
+            border: 1px solid var(--line); border-radius: 8px;
+            color: var(--accent); text-decoration: none; font-size: 0.85rem;
+            font-weight: 600; }
+.back-btn:hover { background: var(--soft); }
+main { max-width: 860px; margin: 0 auto; padding: 0; }
+"""
 
 _ID_LINE_RE = re.compile(r"PROPOSAL-ID:\s*(\S+)", re.MULTILINE)
 _SYMBOL_LINE_RE = re.compile(r"#\s*Proposal\s+(\S+)\s+—\s+(?P<ts>\S+)")
@@ -221,11 +301,11 @@ def _brief_rows(md: str) -> list[tuple[str, str]]:
     for line in _between(md, "Briefs", "Risks").splitlines():
         stripped = line.strip()
         if stripped.startswith("- **"):
-            label = stripped[3:].split("**", 1)[0]
+            label = stripped[4:].split("**", 1)[0]
             # "- **label** (ts): rest" — walk the real markers instead of a
             # fixed-width slice (the width shifted when a wrapped line
             # merged: labels/parens are variable, never hard-code offsets)
-            after_label = stripped[3 + len(label) + 2 :]  # past "**"
+            after_label = stripped[4 + len(label) + 2 :]  # past the closing "**"
             if after_label.startswith("("):
                 after_label = after_label[1:]
             _ts, sep, rest = after_label.partition(")")
@@ -334,13 +414,25 @@ def _qty(value: object) -> str:
     return "n/a" if d is None else format(d, "f")
 
 
+def fmt2(value: object) -> str:
+    """Shared decimal quantization (proposal render, ladder percentages)."""
+    return _fmt(value)
+
+
 # --- HTML rendering --------------------------------------------------------------
 
 
-def render_html(md: str, css: str = BASE_CSS) -> str:
-    """One rendered proposal markdown → the full standalone HTML document."""
+def render_html(md: str, css: str = _PROPOSAL_CSS) -> str:
+    """One rendered proposal markdown → the full standalone HTML document.
+
+    Layout: the user-approved plain-language explainer design (reference
+    ``proposal-2026-12-25-IFX.DE.html``) — explainer header, one-line
+    summary card, price ladder, WHY card, derivations, safety checks,
+    risks, the collapsible verbatim record and the baked-in footer. Every
+    publish marker, gate badge and derivation string keeps its exact shape
+    (S17/S17b contract); only presentation changes.
+    """
     p = ParsedProposal(md)
-    # S20: the page head ts is user-facing — rendered local
     date = (ts_local(p.created_ts) or p.created_ts or "?").strip() or "?"
     parts: list[str] = []
 
@@ -390,15 +482,25 @@ def _verbatim_details_html(md: str) -> str:
 def _footer_html() -> str:
     """Baked-in disclaimer footer (§12 [S17]; marker rides inside it)."""
     return (
-        '<div class="footnote">'
+        "<footer>"
         "<p><strong>Proposal only — not executed by the system."
         " Not financial advice.</strong></p>"
         "<p>Page generated as a read-only explainer of the proposal markdown;"
         " derivation tables show clearly-labelled arithmetic on the"
         " proposal's own numbers only — nothing recomputed, no market data,"
         " no advice. The collapsible verbatim section above is the durable"
-        " record; this page is a convenience view.</p></div>"
+        " record; this page is a convenience view.</p></footer>"
     )
+
+
+def _pct_change(entry: Decimal | None, level: Decimal | None) -> str:
+    """Signed % of ``level`` vs entry ("+14.3%" / "-5.0%"), or "n/a"."""
+    if entry is None or level is None or entry <= 0:
+        return "n/a"
+    pct = (level - entry) / entry * 100
+    sign = "+" if pct >= 0 else "-"
+    body = format(abs(pct).quantize(Decimal("0.01"), ROUND_HALF_UP), "f")
+    return f"{sign}{body}%"
 
 
 def _levels_table_html(p: ParsedProposal) -> str:
@@ -416,22 +518,70 @@ def _levels_table_html(p: ParsedProposal) -> str:
             '<div class="card"><h2>Levels</h2><p><em>No levels — deterministic'
             " floor (§6.3), nothing invented.</em></p></div>"
         )
+    ladder = ladder_html(p)
     trs = "\n".join(
         f'<tr><th>{escape_html(k)}</th><td class="mono">{escape_html(v)}</td></tr>'
         for k, v in rows
     )
     return (
-        '<div class="card"><h2>Levels</h2>'
-        f"<table><thead><tr><th>level</th><th>value</th></tr></thead>"
+        '<div class="card"><h2>📍 The price map — where to get in, where to'
+        " get out</h2>"
+        + ladder
+        + f"<table><thead><tr><th>level</th><th>value</th></tr></thead>"
         f"<tbody>{trs}</tbody></table></div>"
     )
 
 
+def ladder_html(p: ParsedProposal) -> str:
+    """The price ladder (approved design): targets, entry, stop — one row each.
+
+    Order mirrors the reference (targets high→low, then entry, then stop);
+    rows appear only when the proposal carries the level. Percentages are
+    arithmetic on the proposal's own levels (labelled in the derivations
+    card). With no levels at all the ladder is simply absent.
+    """
+    d = derive_metrics(
+        p.action,
+        p.symbol,
+        p.entry_zone or None,
+        p.stop or None,
+        [t for t in p.targets if t],
+        p.size_hint or None,
+        p.confidence or None,
+    )
+    entry = d["entry"]
+    li: list[str] = []
+    targets = d["targets_dec"]
+    for i, t in enumerate(targets, start=1):
+        cls = "t1" if i == 1 else "t2"
+        li.append(
+            f'<li class="{cls}"><span class="price">{fmt2(t)}</span>'
+            f" 🎯 Target {i}"
+            f'<span class="tag">{_pct_change(entry, t)} vs entry'
+            " · take profit here</span></li>"
+        )
+    if entry is not None:
+        li.append(
+            f'<li class="en"><span class="price">{fmt2(entry)}</span>'
+            " 🟦 Entry zone"
+            '<span class="tag">buy "around here" — not one exact price</span></li>'
+        )
+    if d["stop"] is not None:
+        li.append(
+            f'<li class="st"><span class="price">{fmt2(d["stop"])}</span>'
+            " 🛑 Stop loss"
+            f'<span class="tag">{_pct_change(entry, d["stop"])}'
+            " · exit and accept a small loss</span></li>"
+        )
+    return f'<ul class="ladder">{"".join(li)}</ul>' if li else ""
+
+
 def _gate_card_html(p: ParsedProposal) -> str:
     rows = "".join(
-        '<tr><td><span class="badge'
-        f"{' flag' if g['ok'] != 'ok' else ' ok'}\">"
-        f"{escape_html(g['rule'])}</span></td>"
+        "<tr><td><b>"
+        f"{escape_html(g['rule'])}</b> "
+        f'<span class="pill {"ok" if g["ok"] == "ok" else "warn"}">'
+        f'{escape_html(g["ok"] if g["ok"] == "ok" else "flag")}</span></td>'
         f"<td>{escape_html(g['rule_action'])} ({escape_html(g['ok'])})"
         f"</td><td>{escape_html(g['message'])}</td></tr>"
         for g in p.gates
@@ -452,25 +602,28 @@ def _briefs_html(p: ParsedProposal) -> str:
     if not p.briefs:
         return '<div class="card"><h2>Briefs</h2><p><em>none in payload</em></p></div>'
     items = "".join(
-        f"<li><strong>{escape_html(k)}:</strong> {escape_html(v)}</li>"
+        f'<div class="num"><div class="label">{escape_html(k)}</div>'
+        f'<div class="val small">{escape_html(v)}</div></div>'
         for k, v in p.briefs
     )
-    return f'<div class="card"><h2>Briefs</h2><ul>{items}</ul></div>'
+    return (
+        '<div class="card"><h2>Briefs</h2>' f'<div class="numbers">{items}</div></div>'
+    )
 
 
 def _risks_citations_html(p: ParsedProposal) -> str:
-    out: list[str] = []
     risks = p.risks or ["none"]
-    out.append(
-        '<div class="card"><h2>Risks</h2><ul>'
+    out = [
+        '<div class="card"><h2>Known weak spots in this proposal</h2><ul>'
         + "".join(f"<li>{escape_html(r)}</li>" for r in risks)
         + "</ul></div>"
-    )
-    out.append(
-        '<div class="card"><h2>Citations</h2><ul>'
-        + "".join(f"<li>{escape_html(c)}</li>" for c in p.citations)
-        + "</ul></div>"
-    )
+    ]
+    if p.citations:
+        out.append(
+            '<div class="card"><h2>Citations</h2><ul>'
+            + "".join(f"<li>{escape_html(c)}</li>" for c in p.citations)
+            + "</ul></div>"
+        )
     return "\n".join(out)
 
 
@@ -484,60 +637,50 @@ def _derivations_html(p: ParsedProposal) -> str:
         p.size_hint or None,
         p.confidence or None,
     )
-    rows: list[tuple[str, str, str]] = [
+    num_cards: list[str] = [
         (
-            "position size (shares)",
-            _qty(d["qty"]),
-            "floor(size_hint / entry_zone) - size_hint is treated as money"
-            " in the entry currency",
-        ),
-        ("risk unit (per share)", _fmt(d["risk_unit"]), "entry_zone - stop"),
-        (
-            "risk capital",
-            _fmt(d["risk_capital"]),
-            "shares x risk unit - money at risk to the stop level",
+            '<div class="num"><div class="label">Position size (shares,'
+            ' floor of size / entry)</div><div class="val">'
+            f'{escape_html(_qty(d["qty"]))}</div></div>'
         ),
         (
-            "reward capital (target 1)",
-            _fmt(d["reward_capital"][0] if d["reward_capital"] else None),
-            "shares x (target_1 - entry_zone)",
+            '<div class="num"><div class="label">Risk unit (entry - stop,'
+            ' per share)</div><div class="val">'
+            f'{escape_html(_fmt(d["risk_unit"]))}</div></div>'
         ),
         (
-            "reward-to-risk (target 1)",
-            _fmt(d["rr_one"]),
-            "(target_1 - entry_zone) / (entry_zone - stop)",
+            '<div class="num"><div class="label">Risk capital (money at risk'
+            ' to the stop)</div><div class="val">'
+            f'{escape_html(_fmt(d["risk_capital"]))}</div></div>'
         ),
-        ("confidence as %", d["confidence_pct"] or "n/a", "proposal confidence x 100"),
+        (
+            '<div class="num"><div class="label">Reward capital (target 1)'
+            "</div>"
+            f'<div class="val">{escape_html(_fmt((d["reward_capital"] or [None])[0]))}'
+            "</div></div>"
+        ),
+        (
+            '<div class="num"><div class="label">Reward-to-risk (target 1,'
+            " 1 : x)</div>"
+            f'<div class="val">{escape_html(_fmt(d["rr_one"]))}</div></div>'
+        ),
+        (
+            '<div class="num"><div class="label">Confidence as % of the'
+            " proposal's own value</div>"
+            f'<div class="val">{escape_html(d["confidence_pct"] or "n/a")}</div>'
+            "</div>"
+        ),
     ]
-    trs = "\n".join(
-        '<tr><th scope="row">'
-        f"{escape_html(label)}</th>"
-        f'<td class="mono">{escape_html(value)}</td>'
-        f"<td>{escape_html(how)}</td></tr>"
-        for label, value, how in rows
-    )
-    conf = (
-        f' · confidence rendered as {d["confidence_pct"]}'
-        if d["confidence_pct"]
-        else ""
-    )
-    label_html = '<p class="badge flag">' + escape_html(DATA_LABEL) + "</p>"
-    extra = (
-        f'<p><span class="badge">conf</span> {escape_html(conf.strip())}</p>'
-        if conf
-        else ""
-    )
+    label_html = '<p><span class="pill info">' + escape_html(DATA_LABEL) + "</span></p>"
     return (
         '<div class="card"><h2>Derivations</h2>'
         f"{label_html}"
-        "<table><thead><tr><th>derived figure</th><th>value</th><th>"
-        f"how</th></tr></thead><tbody>{trs}</tbody></table>"
+        f'<div class="numbers">{"".join(num_cards)}</div>'
         "<p>Position arithmetic: `size_hint` read as money in the entry"
         " currency; share count floored. The `size_hint` sentence in the"
         " proposal text is always the authoritative statement. If a figure"
         " shows <em>n/a</em>, the proposal carries no such number.</p>"
         "</div>"
-        f"{extra}"
     )
 
 

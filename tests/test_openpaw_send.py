@@ -522,11 +522,14 @@ def test_v2_envelope_contract_two_actions_and_fallback(
     text = calls[0]
 
     # one invocation: exactly one HTML separator; the v1 §5.2 prompts ride
-    # unchanged at the top (fire-discipline contract keys off them)
+    # unchanged at the top (fire-discipline contract keys off them); the
+    # envelope prompt is the S21b v2 wording (two payloads, two actions —
+    # no v1 "exactly one action" contradiction that HAL's LLM would obey)
     assert calls.count(text) == 1 and calls == [text]
     assert text.count(openpaw_send.HTML_PAYLOAD_SEP) == 1
     assert openpaw_send.PUSH_PROMPT in text
-    assert openpaw_send.ENVELOPE_PROMPT in text
+    assert openpaw_send.ENVELOPE_PROMPT_V2 in text
+    assert openpaw_send.ENVELOPE_PROMPT not in text
 
     # exact two-action prompt (verbatim module constant, no drift)
     assert (
@@ -888,7 +891,7 @@ def test_pure_build_message_v2_no_drift_vs_the_fixed_envelope_contract() -> None
         text.index("PROPOSAL-ID: p-pure")
         < text.index(openpaw_send.HTML_PAYLOAD_SEP)
         < text.index("pub filename:")
-        < text.index("Perform exactly two actions")
+        < text.index("Perform exactly two actions with the attached material")
         < text.index("<!DOCTYPE html>")
     )
     assert text.count(openpaw_send.HTML_PAYLOAD_SEP) == 1
@@ -1013,3 +1016,54 @@ def test_v2_payload_identity_reads_only_the_markdown_not_the_html() -> None:
     html = "# Proposal IFX.DE — 2026-12-23T12:00:00+00:00\n<html>prose</html>"
     combined = f"{md}\n\n{openpaw_send.HTML_PAYLOAD_SEP}\n{html}"
     assert openpaw_send.parse_proposal_identity(combined) == ("p-id-src", "IFX.DE")
+
+
+# ---------------------------------------------------------------- --force (S21b)
+
+
+def test_f2_force_bypasses_already_pushed_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p1"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    # first: normal push (persists pushed_p1)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    assert len(calls) == 1
+    # second: discipline would skip → exit 2
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 2
+    # third: --force bypasses the gate and pushes again
+    assert (
+        openpaw_send.main(
+            ["--file", str(payload_file), "--db", str(db_path), "--force"]
+        )
+        == 0
+    )
+    assert len(calls) == 2
+    err = capsys.readouterr().err
+    assert "--force" in err  # bypass notice on stderr
+    # success state still persisted (not corrupted by the bypass)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 2
+
+
+def test_f2_force_without_db_still_sends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-force-nodb"), encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    assert openpaw_send.main(["--file", str(payload_file), "--force"]) == 0
+    assert len(calls) == 1

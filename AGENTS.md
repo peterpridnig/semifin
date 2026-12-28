@@ -65,3 +65,6 @@ Name: **SemiFin** = *sector centered financials*.
   test suite first (`pytest tests/` — 554 tests) and keep the payload
   contracts in `src/fleet.py` / `src/agents/*` in sync with
   `src/schemas.py` (strict pydantic). Never weaken R1–R8 / kill-switch.
+- **HAL (OpenPaw bot) host:** raspi0-opeter is the current and only bot
+  host — do not consult mini for anything bot-related, never (its
+  `~/openpaw` mirror is stale).

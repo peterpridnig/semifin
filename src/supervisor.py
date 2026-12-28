@@ -58,6 +58,7 @@ from src.db import (
     kv_incr_if_below,
     kv_set,
 )
+from src.depot import _mirror_fx_rates
 from src.fleet import MarketFleet, market_prompt
 
 JsonDict = dict[str, Any]
@@ -765,15 +766,31 @@ class Supervisor:
         # FX pairs come from the watchlist config (held ccy → pair, may be
         # absent); missing offline data just omits mark keys (§11).
         fx = self.cfg.fx
+        fx_mark_dir = self.repo_root / "data" / "candles"
         try:
             depot = propose.load_depot_state(
                 self.conn,
                 mirror=True,
-                marks_dir=self.repo_root / "data" / "candles",
+                marks_dir=fx_mark_dir,
                 fx_pairs=dict(fx.pairs) if fx is not None else None,
             )
         except (OSError, ValueError, TypeError):
             depot = propose.empty_depot_state()  # documented §12 fallback
+        # §7.2 sizing: non-base cash converts only via caller-injected
+        # offline rates (decision.cash_in_currency) — without them every
+        # USD/CHF-quoted symbol is capped at zero cash ("buy:no-cash")
+        # while EUR (the depot base) symbols trade normally. Same offline
+        # store + pairs as the §7.2 mirror above; missing closes are
+        # skipped (never invented).
+        fx_rates = (
+            _mirror_fx_rates(
+                fx_mark_dir,
+                dict(fx.pairs) if fx is not None else {},
+                (depot.currency or "EUR").strip().upper(),
+            )
+            if fx is not None
+            else {}
+        )
         risk_cfg = propose.load_risk_config()
         now = self.clock()
         symbols = symbols if symbols is not None else list(self.roster)
@@ -789,6 +806,7 @@ class Supervisor:
                     risk_cfg=risk_cfg,
                     conn=self.conn,
                     quote_currency=propose._quote_currency(symbol, self.cfg),
+                    fx_rates=dict(fx_rates),
                     force=force,
                 )
             except Exception as exc:

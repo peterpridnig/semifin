@@ -1125,3 +1125,63 @@ def test_run_forever_takes_over_stale_probed_lock() -> None:
     # released in finally → next start is immediate
     assert instance_lock_acquire(conn, clock) is True
     conn.close()
+
+
+# --------------------------------------------------------------------------- #
+# S21c: supervisor FX plumbing (offline rates → assemble sizing)               #
+# --------------------------------------------------------------------------- #
+
+
+def test_run_once_proposal_passes_fx_rates_into_assemble(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§7.2 sizing: the cycle injects offline FX rates into assemble so
+    non-base-quoted symbols (USD/CHF) can fund BUYs from depot cash —
+    the IFX-only regression (missing fx_rates ⇒ every non-EUR quote
+    demoted buy:no-cash)."""
+    module = _load_propose(monkeypatch, tmp_path)
+    captured: dict[str, Any] = {}
+
+    real_assemble = module.assemble
+
+    def spy_assemble(*args: Any, **kwargs: Any):
+        captured["fx_rates"] = kwargs.get("fx_rates")
+        return real_assemble(*args, **kwargs)
+
+    monkeypatch.setattr(module, "assemble", spy_assemble)
+    # tiny real offline stores (one bar each) so the mirror resolves closes:
+    # EURUSD=X ≈ 1.08 (USD per EUR) ⇒ USD→EUR rate = 1/1.08
+    fx_dir = tmp_path / "data" / "candles"
+    fx_dir.mkdir(parents=True)
+    for pair, close in (("EURUSD=X", "1.08"), ("EURCHF=X", "0.93")):
+        store = sqlite3.connect(fx_dir / f"{pair}.db")
+        store.execute(
+            "CREATE TABLE candles (ts TEXT PRIMARY KEY, open TEXT, high TEXT,"
+            " low TEXT, close TEXT, volume INTEGER)"
+        )
+        store.execute(
+            "INSERT INTO candles VALUES"
+            " ('2026-01-05T13:00:00Z', '1', '1', '1', ?, 0)",
+            (close,),
+        )
+        store.commit()
+        store.close()
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(
+        _yaml(["IFX.DE", "MXL"]) + "fx:\n  USD: EURUSD=X\n  CHF: EURCHF=X\n",
+        encoding="utf-8",
+    )
+    sup = _make_supervisor(
+        conn,
+        cfg_path,
+        clock=_Clock(T0),
+        propose_module=module,
+        repo_root=tmp_path,
+    )
+    asyncio.run(sup.run_once("proposal"))
+    # the cycle must thread the offline mirror rates into assemble (None
+    # was the IFX-only bug: every non-EUR quote then demoted buy:no-cash)
+    fx = captured["fx_rates"]
+    assert set(fx) == {"USD", "CHF"}
+    assert float(fx["USD"]) == pytest.approx(1 / 1.08)
+    assert float(fx["CHF"]) == pytest.approx(1 / 0.93)

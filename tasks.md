@@ -410,3 +410,48 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   tests. Gate 696 green. HAL-side routine-digest path (skill §5 +
   heartbeat `Semifin-Digest`) rewritten via chat to repo-rendered flow
   only — next step: live publish proof.
+- 2026-12-28 — **HAL proposal-pipeline audit + smoothing (S21b)**: full
+  push→HAL→publish→mail walkthrough for proposal id 14 (IFX.DE).
+  Findings: (a) the hub page was the OLD design because the v2 envelope
+  renders the HTML on mini at push time and mini's
+  `scripts/proposal_html.py` was un-deployed — new design scp'd to mini
+  (backup kept), byte-identical render verified (md5 729277f8…);
+  (b) same-day manual re-push was impossible (fire discipline,
+  per-proposal-once) — added operator-only `--force` to
+  `scripts/openpaw_send.py` (skips the §5.2 gate, still persists
+  success state; supervisor path untouched; 2 focused tests);
+  (c) root cause of HAL's publish skip: v2 messages carried the v1
+  "exactly one action, send verbatim" envelope prompt — HAL's LLM read
+  the later two-action publish block as injection and fell back to
+  mail-only ("verbatim" subject). Fix: new `ENVELOPE_PROMPT_V2` wrapper
+  (both payloads named as data + exactly two actions) used by
+  `build_message_v2` only; v1 degrade path byte-unchanged; envelope
+  contract additionally documented in HAL's `md/TOOLS.md`
+  ("Semifin Proposal Envelopes (v2)", maintained by user there).
+  Live proof after fix: forced re-push of id 14 → HAL published the
+  NEW-design page over `Semifin-proposal-2026-12-28T1611-IFX.DE.html`
+  (11,847 B, 4 markers, ladder present, zero old-design artifacts,
+  HTTP 200) + mailed full proposal with correct "ready" subject.
+  Gate: 699 tests + ruff green; mini targeted gate 71 green.
+- 2026-12-28 — **IFX-only proposals root cause + fix (S21c)**: all 14
+  proposals were IFX.DE BUYs. (a) Score threshold (±0.15) keeps MXL under
+  the bar most cycles; (b) STRUCTURAL BUG: `run_proposal_cycle` omitted
+  `fx_rates` from the `assemble()` call — `decision.cash_in_currency`
+  counts only literal base (EUR) cash, so every USD-quoted (MXL, INTC)
+  and CHF-quoted (AMS.SW) BUY was capped at zero cash → `buy:no-cash`
+  demotion → never written/pushed. Replay: AMS.SW score 0.169 BUY was
+  demoted exactly so at 2026-12-28 17:17. Fix: supervisor now mirrors the
+  offline FX rates (same `data/candles/EUR*.db` stores + watchlist
+  `fx.pairs` the §7.2 depot mirror already uses; `src/depot.py::
+  _mirror_fx_rates`, imported directly — missing offline closes are
+  skipped, never invented) and passes `fx_rates` into assemble. Verified
+  with mini DB copy + FX stores: MXL/INTC/AMS now size (10% cap ≈ 1000 in
+  quote ccy) where previously `buy:fx-missing-cash`+`buy:no-cash` demoted.
+  INTC SELL correctly still demoted (`sell:no-position`, nothing held).
+  Tests: new supervisor plumbing pin
+  (`test_run_once_proposal_passes_fx_rates_into_assemble`, one-bar sqlite
+  FX stores → assert rates 1/1.08, 1/0.93 threaded); decision-level
+  coverage already in `test_fx_rate_unlocks_base_cash_in_foreign_quote`.
+  Gate: 700 tests green + ruff; deployed to mini (md5 77f6ccfe…, mini
+  targeted 87 green), `systemctl --user restart semifin` at 18:44:48 —
+  service active.

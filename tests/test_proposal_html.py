@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import proposal_html
 import pytest
 
-from scripts.styles import BASE_CSS, page_shell
+from scripts.styles import page_shell
 from src.db import open as open_db
 from src.db import proposal_write
 
@@ -194,8 +194,8 @@ def test_render_html_bakes_disclaimer_footer():
     html = proposal_html.render_html(FIXTURE_MD)
     assert "Proposal only — not executed by the system." in html
     assert "Not financial advice." in html
-    # disclaimer lives inside the footnote block (baked in, not an <h2> body)
-    assert 'class="footnote"' in html
+    # disclaimer lives inside the footer block (baked in, not an <h2> body)
+    assert "</footer>" in html
 
 
 def test_render_html_collapsible_verbatim_section():
@@ -212,24 +212,32 @@ def test_render_html_labels_derivations_as_proposal_internal():
     html = proposal_html.render_html(FIXTURE_MD)
     assert proposal_html.DATA_LABEL in html
     assert "Derivations" in html
-    # every derivation value column shows a decimal-rendered number (n/a
-    # when the proposal lacks the input) and the "how" column explains it
-    assert "<td>floor(size_hint / entry_zone)" in html
-    assert "reward-to-risk" in html
+    # every derivation shows a decimal-rendered number (n/a when the
+    # proposal lacks the input); the "how" wording stays in the card
+    assert "floor of size / entry" in html  # share count formula wording
+    assert "reward-to-risk" in html.lower()
 
 
 def test_render_html_levels_and_gates_rendered():
     html = proposal_html.render_html(FIXTURE_MD)
     assert "| entry_zone |" in html.replace("<th>", "|").replace("</th>", " |")
     assert "entry_zone" in html and "48.6750" in html
-    assert ">R8</span>" in html and "flag" in html  # R8 stays a FLAG badge
+    # R8 stays a FLAG: the bold rule name renders and the gate renders the
+    # "flag" pill (amber/warn styling in the approved design)
+    assert "<b>R8</b>" in html and ">flag</span>" in html
     assert "Depot &amp; risk" in html
+    # the approved price ladder carries the level pills
+    assert '<li class="t1">' in html and '<li class="en">' in html
+    assert '<li class="st">' in html
 
 
 def test_render_html_hold_without_levels_shows_na_rows():
     html = proposal_html.render_html(HOLD_MD)
-    assert ">n/a</td>" in html
+    # derivations render n/a in the num cards; ladder absent; the levels
+    # card keeps the deterministic-floor note
+    assert ">n/a</div>" in html
     assert "No levels" in html
+    assert 'class="ladder"' not in html
 
 
 def test_render_html_escapes_payload_html():
@@ -243,7 +251,9 @@ def test_render_html_uses_shared_stylesheet_module():
     html = proposal_html.render_html(FIXTURE_MD, css="/*custom*/")
     assert "/*custom*/" in html  # injectable (styles.py swap for S16)
     default = proposal_html.render_html(FIXTURE_MD)
-    assert BASE_CSS in default  # shared source: scripts/styles.py BASE_CSS
+    # proposal page carries its own approved stylesheet (S16b family);
+    # the SHELL still comes from the shared styles.py module
+    assert ".ladder" in default and ".pill" in default
     assert page_shell("t", "b").startswith("<!DOCTYPE html>")
 
 
