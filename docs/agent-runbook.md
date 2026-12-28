@@ -78,7 +78,9 @@ Model override: `--model` (default `glm-5.3-flash:cloud` via local ollama @ `htt
 .venv/bin/python scripts/supervisor.py resume    # resume normal cadence
 ```
 
-**Hard stop** (supervisor): kill the tmux session:
+**Hard stop** (supervisor, tmux fallback): kill the tmux session
+(production stop is `systemctl --user stop semifin`, graceful SIGTERM —
+the supervisor releases the instance lock on shutdown):
 
 ```bash
 tmux kill-session -t semifin
@@ -161,10 +163,11 @@ tail -5 logs/llm_calls.jsonl      # every model call: agent, model, tier, chars,
 tail -5 logs/tool_calls.jsonl     # every tool invocation: agent, tool, args
 ```
 
-**Watch the loop live (human):**
+**Watch the loop live (human):** only in the tmux fallback path (production
+is the systemd service — `journalctl --user -u semifin -f`):
 
 ```bash
-tmux attach -t semifin            # re-attach to the running session
+tmux attach -t semifin            # re-attach to a fallback tmux session
 ```
 
 **Deterministic re-derivation (no LLM)** — replay the proposal cycle any time:

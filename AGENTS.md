@@ -50,9 +50,11 @@ Name: **SemiFin** = *sector centered financials*.
 - **Where we are:** Stages A–D (S01–S13, S12c) are built, reviewed and live —
   see `tasks.md` (board + log, the authoritative resume state). Only S15
   (backtester, optional M5) and cosmetic nits remain open there.
-- **Production:** the supervisor loop runs in tmux session `semifin`
-  (`scripts/supervisor.py run`); operate/verify it per
-  `docs/agent-runbook.md` (§7 liveness one-liner, §1 start/stop).
+- **Production:** the supervisor loop runs as a systemd **user** service
+  `semifin` on mini (installed via `deploy/install-on-mini.sh`,
+  `Restart=on-failure` + DB instance lock); operate/verify it per
+  `docs/agent-runbook.md` (§7 liveness one-liner, §1 start/stop). tmux
+  remains the manual fallback hosting path.
 - **State:** everything persists in `data/state.db` (timers, budget, briefs,
   proposals, heartbeats, dead-letter) — read `mode=ro` only.
 - **Known quirks:** the `weekly15` budget preset (6 LLM calls/h) intentionally

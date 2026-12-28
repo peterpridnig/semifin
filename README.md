@@ -12,7 +12,9 @@ AI-facing rules live in [AGENTS.md](AGENTS.md) — read it first.
 .venv/bin/python scripts/chat.py --loop
 
 # Autonomous supervisor loop (briefs + proposals on cadence):
-tmux new -s semifin '.venv/bin/python scripts/supervisor.py run'
+# production = systemd user service `semifin` on mini (deploy/install-on-mini.sh);
+# tmux is the manual fallback:
+# tmux new -s semifin '.venv/bin/python scripts/supervisor.py run'
 
 # Status / liveness:
 .venv/bin/python scripts/supervisor.py status
