@@ -37,8 +37,10 @@ deterministic floors (the proposal builder) always run.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import importlib.util
+import signal
 import sqlite3
 import sys
 from collections.abc import Awaitable, Callable
@@ -945,13 +947,25 @@ class Supervisor:
         A tick exception is dead-lettered (``tick-error``) and the loop
         continues; paused ticks are no-ops (tick_once returns early).
         S18 single-instance lock: acquired once before the loop, renewed
-        every ``LOCK_RENEW_INTERVAL`` s, released on clean exit.
+        every ``LOCK_RENEW_INTERVAL`` s, released on clean exit. SIGTERM /
+        SIGHUP cancel the loop task so the ``finally`` releases the lock
+        (a SIGKILL skips it; the next start waits out the stale window).
         """
         if not instance_lock_acquire(self.conn, self.clock):
             self._warn("instance-lock-refused", {"reason": "another live holder"})
             raise SystemExit(2)
         last_renew = self.clock()
         instance_lock_renew(self.conn, self.clock)
+        loop = asyncio.get_running_loop()
+        task = asyncio.current_task()
+        installed_sigs: list[int] = []
+        if task is not None:
+            for sig in (signal.SIGTERM, signal.SIGHUP):
+                try:
+                    loop.add_signal_handler(sig, task.cancel)
+                    installed_sigs.append(sig)
+                except (NotImplementedError, RuntimeError, ValueError):
+                    pass  # non-main-thread / exotic loop: fall back to default
         try:
             while True:
                 try:
@@ -963,6 +977,9 @@ class Supervisor:
                     instance_lock_renew(self.conn, self.clock)
                     last_renew = self.clock()
         finally:
+            for sig in installed_sigs:
+                with contextlib.suppress(NotImplementedError, RuntimeError, ValueError):
+                    loop.remove_signal_handler(sig)
             instance_lock_release(self.conn, self.clock)
 
     async def run_once(self, kind: str) -> JsonDict:

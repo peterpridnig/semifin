@@ -16,6 +16,7 @@ import contextlib
 import hashlib
 import importlib.util
 import os
+import signal
 import sqlite3
 import sys
 import tempfile
@@ -1052,3 +1053,24 @@ def test_run_forever_releases_lock_on_clean_exit() -> None:
     assert kv_get(conn, KEY_LOCK_TS, None) in ("", None)
     # released in `finally` → the next legitimate start needs no stale wait
     assert instance_lock_acquire(conn, clock) is True
+
+
+def test_run_forever_sigterm_releases_lock() -> None:
+    """SIGTERM cancels the loop task → finally releases the lock (S18 cutover:
+    tmux kill / systemctl stop must not wedge the next start for 180 s)."""
+    conn = open_db(":memory:")
+    clock = _Clock(T0)
+    cfg_path = tmp_cfg_factory(conn)
+    sup = _make_supervisor(conn, cfg_path, clock=clock)
+
+    async def _run_until_term() -> None:
+        task = asyncio.create_task(sup.run_forever(poll_seconds=0.01))
+        await asyncio.sleep(0.05)  # entered the loop, lock held
+        assert kv_get(conn, KEY_LOCK_TS, None) not in ("", None)
+        os.kill(os.getpid(), signal.SIGTERM)
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    asyncio.run(_run_until_term())
+    assert kv_get(conn, KEY_LOCK_TS, None) in ("", None)  # released via finally
+    conn.close()
