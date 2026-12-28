@@ -77,7 +77,10 @@ def test_fake_clock_wave_four_briefs(conn: sqlite3.Connection, tmp_path: Path) -
         conn=conn,
         clock=fake_clock(),
     )
-    prompts = {s: market_prompt(s, _quote(s), _history(s), "1.08", BASE.isoformat()) for s in SYMS}
+    prompts = {
+        s: market_prompt(s, _quote(s), _history(s), "1.08", BASE.isoformat())
+        for s in SYMS
+    }
     briefs = asyncio.run(fleet.run_wave(lambda s: prompts[s]))
     assert set(briefs) == set(SYMS)
     for s in SYMS:
@@ -103,7 +106,10 @@ def test_wave_survives_bad_schema_symbol(conn: sqlite3.Connection) -> None:
         conn=conn,
         clock=fake_clock(),
     )
-    prompts = {s: market_prompt(s, _quote(s), _history(s), None, BASE.isoformat()) for s in SYMS}
+    prompts = {
+        s: market_prompt(s, _quote(s), _history(s), None, BASE.isoformat())
+        for s in SYMS
+    }
     briefs = asyncio.run(fleet.run_wave(lambda s: prompts[s]))
     assert "IFX.DE" not in briefs  # schema-reject → dead-letter, skipped
     assert set(briefs) == set(SYMS) - {"IFX.DE"}
@@ -117,7 +123,8 @@ def test_symbol_pin_isolated_tools(conn: sqlite3.Connection) -> None:
         tier="B",
         tools_factory=lambda sym: {
             "get_quote": lambda s=sym: (
-                calls.append(("get_quote", sym)) or {"price": Decimal("1"), "currency": "EUR"}
+                calls.append(("get_quote", sym))
+                or {"price": Decimal("1"), "currency": "EUR"}
             )
         },
         llm_factory=lambda sym: FakeLLM([{"reply": _brief(sym)}]),
@@ -125,13 +132,24 @@ def test_symbol_pin_isolated_tools(conn: sqlite3.Connection) -> None:
         clock=fake_clock(),
     )
     briefs = asyncio.run(
-        fleet.run_wave(lambda s: market_prompt(s, {"price": Decimal("1"), "currency": "EUR"}, [], None, BASE.isoformat()))
+        fleet.run_wave(
+            lambda s: market_prompt(
+                s,
+                {"price": Decimal("1"), "currency": "EUR"},
+                [],
+                None,
+                BASE.isoformat(),
+            )
+        )
     )
     assert briefs["IFX.DE"].symbol == "IFX.DE"
     # prompt-carried data path bypasses tools; pin verified via direct
     # Call_tool + a mismatching arg (guard trip expected)
     agent = fleet.agents["IFX.DE"]
-    assert agent.call_tool("get_quote", {}) == {"price": Decimal("1"), "currency": "EUR"}
+    assert agent.call_tool("get_quote", {}) == {
+        "price": Decimal("1"),
+        "currency": "EUR",
+    }
     assert not agent.llm.unused  # the one scripted call was consumed
 
 
@@ -147,7 +165,10 @@ def test_removed_symbol_finishes_no_micancel(conn: sqlite3.Connection) -> None:
         conn=conn,
         clock=fake_clock(),
     )
-    prompts = {s: market_prompt(s, _quote(s), _history(s), None, BASE.isoformat()) for s in ["INTC"]}
+    prompts = {
+        s: market_prompt(s, _quote(s), _history(s), None, BASE.isoformat())
+        for s in ["INTC"]
+    }
     briefs = asyncio.run(fleet.run_wave(lambda s: prompts[s]))
     assert set(briefs) == {"INTC"}
 
@@ -165,7 +186,10 @@ def test_budget_cut_skips_hop(conn: sqlite3.Connection) -> None:
         conn=conn,
         clock=fake_clock(),
     )
-    prompts = {s: market_prompt(s, _quote(s), _history(s), None, BASE.isoformat()) for s in ["INTC"]}
+    prompts = {
+        s: market_prompt(s, _quote(s), _history(s), None, BASE.isoformat())
+        for s in ["INTC"]
+    }
     briefs = asyncio.run(fleet.run_wave(lambda s: prompts[s]))
     assert briefs == {}
     assert llm.calls == 0  # hop never reached the transport
@@ -250,4 +274,3 @@ def test_fenced_json_reply_is_parsed_not_rejected(conn: sqlite3.Connection) -> N
     assert str(brief.symbol) == "IFX.DE"  # parsed from the fence, validated
     assert llm.calls == 1
     assert dead_letter_list(conn, agent="MARK-IFX.DE") == []
-
