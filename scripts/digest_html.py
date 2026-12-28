@@ -31,7 +31,6 @@ Usage::
 from __future__ import annotations
 
 import argparse
-import html
 import re
 import sqlite3
 import sys
@@ -43,6 +42,8 @@ from typing import Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.styles import BASE_CSS
+from scripts.styles import escape_html as _esc_html
 from src.schemas import DISCLAIMER
 
 sys.path.pop(0)  # keep the script import-clean once src.* is resolved
@@ -411,27 +412,18 @@ def collect(conn: sqlite3.Connection) -> dict:
 
 # --- render: 7 fixed cards + disclaimer footer (single-file HTML) -------------
 
-_CSS = """\
-body{font-family:system-ui,sans-serif;margin:1.5rem;max-width:70rem;
-color:#1c2333;background:#f6f7fb}
-h1{font-size:1.5rem;margin:0 0 .25rem}
-.meta{color:#5a6478;font-size:.85rem;margin-bottom:1rem}
+#: Grid + card layout on top of the shared BASE_CSS (scripts/styles.py).
+#: Kept here because the 7-card two-column layout is the digest page's own
+#: shape; everything shared (typography, base cards, tables, badges) comes
+#: from the single stylesheet source.
+_DIGEST_CSS: str = BASE_CSS + """
+
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
 .full{grid-column:1/-1}
-.card{background:#fff;border:1px solid #d7dbe6;border-radius:10px;
-padding:.9rem 1.1rem}
-.card h2{font-size:1rem;margin:0 0 .5rem;color:#24304d}
-.card p{margin:.25rem 0;font-size:.92rem}
-.card table{border-collapse:collapse;width:100%;font-size:.85rem}
-.card th,.card td{border-bottom:1px solid #e3e6ef;padding:.25rem .4rem;
-text-align:left;white-space:nowrap}
-.card td.wrap{white-space:normal}
-.bad{color:#a12622;font-weight:600}
-.warn{color:#8a5a00;font-weight:600}
-.quiet{color:#5a6478}
+.meta{color:#5a6478;font-size:.85rem;margin-bottom:1rem}
 footer{margin-top:1.2rem;font-size:.8rem;color:#5a6478}
-code{background:#eef0f6;padding:0 .25rem;border-radius:4px}
 """
+
 
 #: Stable per-card section markers (HAL's publish step verifies them).
 CARD_IDS: Final[tuple[str, ...]] = (
@@ -450,7 +442,7 @@ FOOTER_DISCLAIMER: Final[str] = DISCLAIMER
 
 def _e(value: object) -> str:
     """html escape every payload-derived string (XSS-safe rendering)."""
-    return html.escape(str(value if value is not None else ""), quote=True)
+    return _esc_html(str(value if value is not None else ""))
 
 
 def _table(headers: list[str], rows: list[list[str]]) -> str:
@@ -695,7 +687,7 @@ def render_html(data: dict) -> str:
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-        "<title>SemiFin digest</title><style>" + _CSS + "</style></head><body>"
+        "<title>SemiFin digest</title><style>" + _DIGEST_CSS + "</style></head><body>"
         "<h1>SemiFin digest</h1>"
         f"<p class='meta'>generated {now.isoformat(timespec='seconds')} (UTC) — "
         "all timestamps UTC, verbatim from the DB (§5.3)</p>"
