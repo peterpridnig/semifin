@@ -4,12 +4,29 @@
 # then only needs git pull + smoke, not another full suite re-run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-PY="${PYTHON:-python3}"
-command -v ruff >/dev/null 2>&1 || .venv/bin/ruff --version >/dev/null 2>&1 || {
-    echo "gate: ruff not found (install ruff or populate .venv)" >&2
+
+# interpreter: $PYTHON wins, else the repo venv if present, else PATH python
+if [ -n "${PYTHON:-}" ]; then
+    PY="$PYTHON"
+elif [ -x .venv/bin/python ]; then
+    PY=.venv/bin/python
+else
+    PY=python3
+fi
+
+# ruff: same priority — $RUFF / .venv / PATH
+if [ -n "${RUFF:-}" ]; then
+    RUFF_BIN="$RUFF"
+elif [ -x .venv/bin/ruff ]; then
+    RUFF_BIN=.venv/bin/ruff
+elif command -v ruff >/dev/null 2>&1; then
+    RUFF_BIN=ruff
+else
+    echo "gate: ruff not found (set RUFF= or install ruff)" >&2
     exit 2
-}
-RUFF="$(command -v ruff || echo .venv/bin/ruff)"
-"$RUFF" check .
-[ -x .venv/bin/pytest ] && PYTEST=".venv/bin/pytest" || PYTEST="$PY -m pytest"
-exec "$PYTEST" -q tests/
+fi
+"$RUFF_BIN" check .
+
+# pytest through the SAME interpreter (CI installs pytest into it; a repo
+# venv already carries it) — never a bare `pytest` from another env
+"$PY" -m pytest -q tests/
