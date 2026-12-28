@@ -29,6 +29,7 @@ from src.db import (
     heartbeat_write,
     proposal_write,
 )
+from src.display_time import ts_local
 from src.schemas import CandidateBrief
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -290,9 +291,9 @@ def test_agent_health_missing_or_bad_ts_falls_back_not_crashes() -> None:
 def test_killswitch_deadline_displayed(digest_html_file: Path) -> None:
     text = digest_html_file.read_text(encoding="utf-8")
     assert "killswitch: active until" in text
-    # the deadline string is verbatim (never timezone-converted, S20 later)
+    # S20: the deadline is rendered local (Europe/Berlin) — storage stayed UTC
     deadline = (NOW + timedelta(hours=6)).isoformat(timespec="seconds")
-    assert deadline in text
+    assert ts_local(deadline) in text
     ks_line = next(line for line in text.splitlines() if "active until" in line)
     assert "Buy" not in ks_line or "BUY" in ks_line
 
@@ -517,7 +518,8 @@ def test_agent_health_rules_table() -> None:
 def test_killswitch_state_wording() -> None:
     assert "off" in dg.killswitch_state(None)
     active = dg.killswitch_state("2026-12-28T14:00:00+00:00")
-    assert "active until 2026-12-28T14:00:00+00:00" in active
+    # S20: deadline rendered local (14:00Z → 15:00 CET display string)
+    assert "active until 2026-12-28T15:00CET" in active
     assert "BUY" in active and "SELL/HOLD" in active
 
 

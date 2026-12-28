@@ -43,6 +43,7 @@ from src.db import (
     kv_set,
 )
 from src.db import open as open_db
+from src.display_time import ts_local
 from src.fleet import MarketFleet
 from src.supervisor import (
     KEY_PAUSED,
@@ -283,11 +284,13 @@ def cmd_status(args: argparse.Namespace) -> int:
             f"(hour={now:%Y%m%d%H}, key budget_llm_calls_<YYYYMMDDHH>)"
         )
         print(f"watchlist_hash: {kv_get(conn, KEY_WATCHLIST_HASH, '')}")
-        print(f"scout_last_run: {kv_get(conn, 'scout_last_run', '') or '-'}")
+        scout = kv_get(conn, "scout_last_run", "") or ""
+        print("scout_last_run: " + (ts_local(scout) if scout else "-"))
         print("timers:")
         for name, seconds in sup.timers.intervals.items():
             last = sup.timers.last_run.get(name)
-            marked = last.isoformat(timespec="seconds") if last else "never"
+            # S20: local display stamp (CET/CEST), zone-aware
+            marked = ts_local(last) if last else "never"
             state = "FROZEN" if sup.timers.frozen(name) else "ok"
             due = "due" if sup.timers.due(name, now) else "-"
             print(
@@ -297,14 +300,14 @@ def cmd_status(args: argparse.Namespace) -> int:
         print("heartbeats (latest 5):")
         for row in heartbeats_recent(conn, limit=5):
             print(
-                f"  {row['ts']} {row['agent']:14s} {row['status']:8s} "
+                f"  {ts_local(row['ts'])} {row['agent']:14s} {row['status']:8s} "
                 f"{(row['detail'] or '')[:60]}"
             )
         warnings = dead_letter_list(conn, agent="supervisor", limit=5)
         if warnings:
             print("supervisor warnings (latest 5):")
             for row in warnings:
-                print(f"  {row['ts']} {row['reason']}")
+                print(f"  {ts_local(row['ts'])} {row['reason']}")
         return 0
     finally:
         conn.close()
@@ -329,7 +332,8 @@ def cmd_watchlist(args: argparse.Namespace) -> int:
         print("agents:")
         for name, seconds in sup.timers.intervals.items():
             last = sup.timers.last_run.get(name)
-            last_ts = last.isoformat(timespec="seconds") if last else "-"
+            # S20: last-run stamps are user-facing — local, zone-aware
+            last_ts = ts_local(last) if last else "-"
             state = "FROZEN" if sup.timers.frozen(name) else "ok"
             print(
                 f"  {name:16s} interval={int(seconds):6d} "

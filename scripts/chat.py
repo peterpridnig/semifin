@@ -55,6 +55,7 @@ from skills.semifin import (
     screener,
 )
 from src.db import open as open_db
+from src.display_time import ts_local
 
 __all__ = [
     "CONFIG_REFUSAL",
@@ -307,8 +308,28 @@ def _tool_calls(text: str) -> list[tuple[str, JsonDict]]:
 _TOOL_LINE_CAP = 200
 
 
+def _localize_ts_fields(result: JsonDict) -> JsonDict:
+    """S20: convert tz-aware ISO 'ts'/'time' fields in a tool result to the
+    Europe/Berlin display clock before they reach the prompt/answer —
+    read-only, storage layers untouched."""
+    if not isinstance(result, dict):
+        return result
+    out: dict = {}
+    for k, v in result.items():
+        if (
+            isinstance(v, str)
+            and k in ("ts", "time", "as_of")
+            and ("+" in v or v.endswith("Z"))
+        ):
+            conv = ts_local(v)
+            out[k] = conv if conv else v
+        else:
+            out[k] = v
+    return out
+
+
 def _one_line(result: JsonDict) -> str:
-    compact = json.dumps(result, ensure_ascii=False, default=str)
+    compact = json.dumps(_localize_ts_fields(result), ensure_ascii=False, default=str)
     return compact if len(compact) <= _TOOL_LINE_CAP else compact[:197] + "..."
 
 

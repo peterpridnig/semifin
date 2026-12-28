@@ -88,6 +88,7 @@ from src.db import (
 from src.db import open as open_db
 from src.decision import assemble, empty_depot_state
 from src.depot import load_depot_state
+from src.display_time import ts_local
 from src.proposal_render import render
 from src.risk import load_risk_config
 
@@ -392,7 +393,8 @@ def run_list(conn, args) -> int:
     for row in rows:
         print(
             f"{row['id']:>6}  {row['status']:<10} {row['action']:<6} "
-            f"{row['symbol']:<8} {_score_of_row(row):<7} {row['ts']}"
+            f"{row['symbol']:<8} {_score_of_row(row):<7}"
+            f" {ts_local(row['ts'])}"
         )
     print(f"{len(rows)} row(s) shown (limit {args.limit})")
     return 0
@@ -424,7 +426,7 @@ def run_show(conn, args) -> int:
         f"symbol {row['symbol']} · action {row['action']} · "
         f"score {_score_of_row(row)} · confidence {row['confidence'] or '-'}"
     )
-    created = f"horizon: {row['horizon'] or '-'} · created {row['ts']}"
+    created = f"horizon: {row['horizon'] or '-'} · created {ts_local(row['ts'])}"
     if payload.get("_note"):
         created += f" · note: {payload['_note']}"
     print(created)

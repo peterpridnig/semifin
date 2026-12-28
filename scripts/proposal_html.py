@@ -58,6 +58,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.styles import BASE_CSS, escape_html, page_shell
 from src.db import default_path
+from src.display_time import ts_local
 
 
 def _read_text(path: Path) -> str | None:
@@ -339,7 +340,8 @@ def _qty(value: object) -> str:
 def render_html(md: str, css: str = BASE_CSS) -> str:
     """One rendered proposal markdown → the full standalone HTML document."""
     p = ParsedProposal(md)
-    date = (p.created_ts or "")[:10] or "?"
+    # S20: the page head ts is user-facing — rendered local
+    date = (ts_local(p.created_ts) or p.created_ts or "?").strip() or "?"
     parts: list[str] = []
 
     parts.append('<div class="kicker">SemiFin proposal explainer</div>')

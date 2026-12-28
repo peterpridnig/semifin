@@ -45,6 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.styles import BASE_CSS
 from scripts.styles import escape_html as _esc_html
+from src.display_time import ts_local
 from src.schemas import DISCLAIMER
 
 sys.path.pop(0)  # keep the script import-clean once src.* is resolved
@@ -300,9 +301,10 @@ def killswitch_state(until: str | None) -> str:
     """Read-only §8.2 KS sentence from digest 18's deadline column."""
     if not until:
         return "killswitch: off — order-side actions allowed"
+    # S20: user-facing deadline rendered local; storage stays UTC
     return (
-        f"killswitch: active until {until} (UTC) — BUY proposals paused; "
-        "SELL/HOLD allowed (§8.2)"
+        f"killswitch: active until {ts_local(until)} — BUY proposals "
+        "paused; SELL/HOLD allowed (§8.2)"
     )
 
 
@@ -484,12 +486,13 @@ def _card_loop(data: dict) -> str:
         if row is None:
             lines.append(f"{agent}: no heartbeat recorded (DB window)")
         else:
-            lines.append(f"{agent}: {_e(row['health'])} (ts {_e(row['ts'])})")
+            lines.append(f"{agent}: {_e(row['health'])} (ts {_e(ts_local(row['ts']))})")
     need = sum(1 for r in data["heartbeats"] if "needs restart" in r["health"])
     newest = max((str(r["ts"]) for r in data["heartbeats"]), default="-")
+    newest_disp = ts_local(newest) if newest != "-" else "-"
     verdict = (
         f'<p id="loop-alive">loop evidence: {need} agent(s) need restart; '
-        f"newest heartbeat ts {_e(newest)}</p>"
+        f"newest heartbeat ts {_e(newest_disp)}</p>"
     )
     ul = "".join(f"<li>{line}</li>" for line in lines)
     return f"<ul>{ul}</ul>{verdict}"
@@ -568,7 +571,8 @@ def _card_news(data: dict) -> str:
     for r in data["news"]:
         if str(r.get("class")) == "drought":
             out.append(
-                f"<p class='quiet' id='news-drought'>{_e(r['ts'])} — quiet news: "
+                f"<p class='quiet' id='news-drought'>"
+                f"{_e(ts_local(r['ts']))} — quiet news: "
                 "no usable signal (valid §4.2 drought state, not an outage)</p>"
             )
         else:
@@ -577,7 +581,7 @@ def _card_news(data: dict) -> str:
             confidence = _e(r.get("confidence") or "n/a")
             sources = r.get("n_sources") or 0
             out.append(
-                f"<p>{_e(r['ts'])} — {_e(r.get('headline'))} | affected: "
+                f"<p>{_e(ts_local(r['ts']))} — {_e(r.get('headline'))} | affected: "
                 f"{affected} | direction: {direction} | confidence: "
                 f"{confidence} | sources: {sources}</p>"
             )
@@ -712,8 +716,9 @@ def render_html(data: dict) -> str:
         # (same markup + BASE_CSS rule the proposal page bakes in)
         '<a class="back-btn" href="index.html">← Back to Hub</a>'
         "<h1>SemiFin digest</h1>"
-        f"<p class='meta'>generated {now.isoformat(timespec='seconds')} (UTC) — "
-        "all timestamps UTC, verbatim from the DB (§5.3)</p>"
+        f"<p class='meta'>generated {ts_local(now)} — "
+        "all timestamps local (Europe/Berlin), storage stays UTC (S20)"
+        "</p>"
         f"<main class='grid'>{''.join(cards)}</main>"
         "<footer id='digest-footer'>Proposals are proposals — never trades; the "
         f"user alone executes (§5.3, §8.2). {_e(FOOTER_DISCLAIMER)}</footer>"

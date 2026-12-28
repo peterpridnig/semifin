@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from typing import Any, Final
 
+from src.display_time import ts_local
 from src.schemas import DISCLAIMER, SUGGESTED_DISCLAIMER
 
 __all__ = ["render"]
@@ -61,7 +62,8 @@ def render(  # noqa: PLR0915 — one flat §8.2 rendering pass
     lines: list[str] = []
     symbol = proposal.get("symbol", "?")
     action = proposal.get("action", "?")
-    lines.append(f"# Proposal {symbol} — {proposal.get('created_ts', '?')}")
+    # S20: the head ts is user-facing — rendered local, storage stays UTC
+    lines.append(f"# Proposal {symbol} — {ts_local(proposal.get('created_ts')) or '?'}")
     lines.append("")
     lines.append(
         f"**Action:** {action} · score {_score_of(proposal)} · "
