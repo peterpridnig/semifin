@@ -33,6 +33,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S15 | Stock backtester (optional, M5) | ☐ | master (serial) | — |
 | S16 | Digest HTML generator + HAL skill §5 | ☑ | master (lane/s16-digest merged) · ☑ | 7209837 / merged 8c7935c |
 | S17 | Proposal publish flow v2 envelope | ☑ | master (lane/s17-push merged) · ☑ | 80fcd81 / merged bcdffb6 |
+| S17b | Pub-name timestamp + full-proposal mail + back-btn | ☑ | master · ☑ | ddbac30 + 5206606 |
 | S18 | Service runtime (mini-only) + instance lock | ☐ | lane/s18-service | — |
 | S19 | CI gate + `scripts/gate.sh` (ruff+pytest once; mini smoke-only) | ☐ | master (small) | — |
 | S20 | CET clock for user-facing reports (storage stays UTC) | ☐ | master (small) | — |
@@ -290,3 +291,22 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   tests → 659 passed (90a223f). Non-blocking items also fixed: 4
   internal interpolations escaped in digest_html, OSError-safe file
   reads in both renderers (56adb5c). Gate green 659, ruff + black clean.
+- 2026-12-28 — **S17b proposal publish rework** (user request: publish
+  under prefix "Semifin proposal" + timestamp; email contains the FULL
+  proposal, never link-only; page must not miss the back-to-hub button).
+  `pub_name` now stamps `<date>T<hhmm>` from the proposal's own ts
+  (date-only ts keeps the old stamp-less name); `PUBLISH_PROMPT_V2` mails
+  the full markdown untruncated in the body with the link trailing and a
+  publish-failure fallback of markdown-verbatim-alone; `page_shell`
+  bakes the canonical `<a class="back-btn" href="index.html">← Back to
+  Hub</a>` pill into proposal + digest pages (opt-out available).
+  Two commit-round bugs caught by the gate before landing: 2 stale
+  pub-name literals in the envelope tests; the db-row CLI test was
+  shadowed by the repo's real results/proposals file at a different ts —
+  fixed with the subprocess-safe `SEMIFIN_REPO_ROOT` env hook
+  (ddbac30, 5206606). Deployed to mini (pull + gate 662 green, ruff/black
+  clean); probe verified rendered back-btn + new pub name in dry-run
+  envelope. Live e2e via HAL chat: publish request sent for
+  `Semifin-proposal-2026-12-28T0915-IFX.DE.html` + full-proposal mail.
+  Suite 659 → **662 passed**. Next: S18 (service runtime + lock),
+  S19 (CI gate), S20 (CET display), optional S15.

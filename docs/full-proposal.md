@@ -1164,6 +1164,32 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
   one end-to-end push via a fake bot; HAL publishes one proposal page
   and mails the link.
 
+- ☑ **[S17b] Proposal publish rework: timestamped pub name + full-proposal
+  mail + back-to-hub button** (user revision 2026-12-28) — amends [S17]:
+  (1) pub filename gains a time stamp:
+  `Semifin-proposal-<date>T<hhmm>-<SYM>.html` (Vienna/UTC ts from the
+  proposal's own `created_ts`; a date-only ts keeps the old stamp-less
+  shape — same ts + symbol ⇒ same name ⇒ overwrite stays idempotent, old
+  links stay live; old `semifin-proposal-…` pages stay published).
+  (2) The mail carries the **FULL proposal**: the complete markdown
+  payload untruncated as plain text in the body (Rationale, Depot & risk,
+  Sizing, Levels, Briefs, Risks, Citations, Gates R1–R8), **not as an
+  attachment**, with the link to the published page trailing. Mandatory
+  degraded mode updated: on publish failure HAL mails the full markdown
+  **verbatim alone** — the user must never depend on the link.
+  (3) Every rendered page bakes a back-to-hub button
+  (`page_shell(back_to_hub=True)`, canonical markup
+  `<a class="back-btn" href="index.html">← Back to Hub</a>`) — proposal
+  and digest pages alike; never stranded on the pub page.
+  Fire discipline unchanged (same proposal id, one invocation, no new kv
+  keys). Env isolation hook `SEMIFIN_REPO_ROOT` added for `--row-id` CLI
+  tests (subprocess-safe; prevents the repo's real `results/proposals/`
+  files from shadowing tmp-seeded DB rows).
+  *Done:* 662 tests green + ruff/black clean (ddbac30, 5206606); rendered
+  page probe verified on mini (back-btn present, new pub name in dry-run
+  envelope); one live publish + full-proposal mail executed via HAL's
+  chat pipeline.
+
 - ☐ **[S18] Service-style runtime on mini (repo-owned, mini-only)**
   (~½d) — prerequisite: DB-backed single-instance lock in
   `src/supervisor.py` (`kv` lock + stale-ts takeover; verified absent
