@@ -527,3 +527,59 @@ def test_co_presence_note_matrix() -> None:
     assert dg.co_presence_note(True, False) is not None
     assert dg.co_presence_note(False, True) is not None
     assert dg.co_presence_note(False, False) is None
+
+
+# --- Stage F adversarial: mode=ro negative paths -----------------------------------
+# §12 [S16]: "the digest is read-only (URI ?mode=ro)" — the DB must be opened
+# so that SQLite itself refuses writes (a plain rw connection plus code
+# discipline is not the contract), and a missing DB must never be created.
+
+
+def test_missing_db_file_is_never_created_by_run(tmp_path: Path) -> None:
+    """main() against a still-absent DB must not create the file (mode=ro
+    never creates) — the workspace-side default (data/state.db) included."""
+    absent = tmp_path / "does" / "not" / "exist" / "state.db"
+    out = tmp_path / "o.html"
+    assert not absent.exists()
+    assert dg.main(["--db", str(absent), "--out", str(out)]) == 1
+    assert not absent.exists(), "mode=ro run created the state DB"
+    assert not out.exists(), "no page can be rendered from a missing DB"
+
+
+def test_missing_db_file_is_never_created_by_ro_connect(tmp_path: Path) -> None:
+    """Even the raw connection factory must not create the file on first
+    connect (SQLite rw-connect would create it — the ?mode=ro URI is the
+    whole guard)."""
+    absent = tmp_path / "fresh.db"
+    assert not absent.exists()
+    with pytest.raises(sqlite3.Error):
+        dg._open_ro(absent)
+    assert not absent.exists()
+    # a writable copy in the workspace-side layout still refuses writes:
+    writable = tmp_path / "rw.db"
+    writable.write_bytes(b"")
+    conn = dg._open_ro(writable)
+    try:
+        with pytest.raises(sqlite3.DatabaseError) as excinfo:
+            conn.execute("CREATE TABLE t (x)")
+        assert "readonly" in str(excinfo.value).lower()
+    finally:
+        conn.close()
+    # and the marker file SQLite leaves on a failed rw open is never written
+    assert not absent.exists()
+
+
+def test_ro_run_leaves_the_db_file_byte_identical(
+    fixture_db: Path, tmp_path: Path
+) -> None:
+    """A full read-only render must not touch the main DB file and must
+    leave no rollback `-journal` (a write would create one). WAL-mode
+    databases legitimately get `-shm`/`-wal` auxiliary files even for
+    pure reads — that is SQLite WAL-read machinery, not a write, so only
+    the main DB and the rollback journal are guarded here."""
+    before = fixture_db.read_bytes()
+    out = tmp_path / "sidecar" / "digest.html"
+    assert dg.main(["--db", str(fixture_db), "--out", str(out)]) == 0
+    assert fixture_db.read_bytes() == before
+    journals = [p.name for p in fixture_db.parent.iterdir() if "-journal" in p.name]
+    assert journals == [], journals

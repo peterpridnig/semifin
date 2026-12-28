@@ -403,9 +403,12 @@ def _html_payload(
     # in the SAME push is always a valid proposal markdown at push time.
     source_md = _proposal_markdown(date, symbol, db_file) or payload_md
     try:
-        return render_html(source_md)
+        html = render_html(source_md)
     except Exception:  # any render defect never blocks the v1 push
         return None
+    # an empty render would ride as payload 2 and publish a blank page —
+    # degrade to v1 instead (HAL would mail a link to nothing)
+    return html if html and html.strip() else None
 
 
 def _proposal_markdown(

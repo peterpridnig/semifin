@@ -678,3 +678,297 @@ def test_v2_pub_dir_reuses_published_page_bytes(
     # the published bytes travel unchanged inside the same invocation
     assert page in calls[0]
     assert openpaw_send.HTML_PAYLOAD_SEP in calls[0]
+
+
+# --------------------------------------------------------------------------- #
+# Stage F adversarial: the mandatory v2→v1 degrade fallback (pub write fails)  #
+# --------------------------------------------------------------------------- #
+# §12 [S17]: "Mandatory degraded mode: if the publish write fails, HAL falls
+# back to the v1 behaviour — email the markdown verbatim — so a link-only
+# push can never leave the user with nothing." A real pub failure only shows
+# up at HAL (an LLM side-effect, unmockable offline), so the contract is
+# pinned the only deterministic way: every degraded shape — empty render,
+# whitespace-only render, a renderer defect, --no-html — MUST fall back to
+# the complete v1 envelope (markdown verbatim + send-verbatim prompts),
+# never to a bare v2 frame without the markdown, and never to a skipped push.
+
+
+def test_v2_degrade_no_resolvable_identity_falls_back_to_full_v1_envelope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """A payload whose identity (symbol+date) cannot be resolved ⇒ v1 degrade:
+    the markdown verbatim + the v1 fixed prompts travel (an HTML payload
+    keyed off nothing would be unanchorable anyway; a v2 frame without a
+    resolvable markdown identity would leave the discipline blind)."""
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text("PROPOSAL-ID: p-empty\n\nbody", encoding="utf-8")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    assert len(calls) == 1
+    text = calls[0]
+    assert openpaw_send.HTML_PAYLOAD_SEP not in text
+    assert "Perform exactly two actions" not in text
+    assert openpaw_send.PUSH_PROMPT in text  # v1 fixed prompts intact
+    assert openpaw_send.ENVELOPE_PROMPT in text
+    assert "PROPOSAL-ID: p-empty" in text  # the markdown itself
+    # a degrade is a logged push, never a discipline skip
+    assert "push skipped" not in capsys.readouterr().err
+
+
+def test_v2_degrade_renderer_helper_module_missing_becomes_v1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """The ImportError fallback (scripts/proposal_html.py import failed) pins
+    render_html=None ⇒ the whole module must degrade to v1, not crash and
+    not send a v2 frame without any HTML payload body."""
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-blank"), encoding="utf-8")
+    saved = (openpaw_send.render_html, openpaw_send.parse_md_for_html)
+    openpaw_send.render_html = None
+    openpaw_send.parse_md_for_html = None
+    try:
+        resolved = openpaw_send._html_payload(_payload("p-blank"), None, db_path)
+    finally:
+        openpaw_send.render_html, openpaw_send.parse_md_for_html = saved
+    assert resolved is None  # helper-module-missing ⇒ no HTML payload
+
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    with monkeypatch.context() as m:
+        m.setattr(openpaw_send, "render_html", None)
+        m.setattr(openpaw_send, "parse_md_for_html", None)
+        rc = openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)])
+    assert rc == 0
+    text = calls[0]
+    assert openpaw_send.HTML_PAYLOAD_SEP not in text
+    assert "pub filename:" not in text
+    assert "PROPOSAL-ID: p-blank" in text and openpaw_send.PUSH_PROMPT in text
+    assert "Perform exactly two actions" not in text
+
+
+def test_v2_degrade_renderer_raise_keeps_the_push_alive_v1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """Any exception inside the render path must degrade to v1, never crash
+    the push and never block the discipline (§5.2: a failed push is a
+    logged skip, not a crash)."""
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-raise"), encoding="utf-8")
+
+    def exploding_render(md: str) -> str:
+        raise RuntimeError("renderer blew up")
+
+    monkeypatch.setattr(openpaw_send, "render_html", exploding_render, raising=False)
+    calls: list[str] = []
+    # blank renders degrade too: _html_payload strips empty/whitespace-only
+    # output to None so a blank page can never ride as payload 2 (real
+    # renderer always emits a full document; this pins the guard).
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    assert len(calls) == 1, "the push must still run after a render defect"
+    text = calls[0]
+    assert openpaw_send.HTML_PAYLOAD_SEP not in text
+    assert "PROPOSAL-ID: p-raise" in text
+    assert openpaw_send.PUSH_PROMPT in text
+    err = capsys.readouterr().err
+    assert "push skipped" not in err and "Traceback" not in err
+
+
+def test_v2_render_defect_never_writes_state_or_burns_a_cap_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A push — v1, v2, or degraded — is still ONE push: one cap slot, one
+    id, state written only on success; a second run stays blocked
+    (already-pushed). The HTML payload must never re-arm a fresh slot."""
+    db_path = tmp_path / "state.db"
+    payload_file = tmp_path / "payload.md"
+    payload_file.write_text(_payload("p-slot2"), encoding="utf-8")
+
+    # a broken render forces the resolve chain into a defect (documented in
+    # test_v2_degrade_renderer_raise_keeps_the_push_alive_v1); here we pin
+    # the DISCIPLINE side: identity is resolvable, the HTML part is missing.
+    monkeypatch.setattr(openpaw_send, "render_html", lambda md: "")
+    calls: list[str] = []
+
+    def fake_push(message, host, port, tunnel_factory=None, **kw):
+        calls.append(message["text"])
+        return 0, "reply-ok"
+
+    monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 0
+    check = open_db(db_path)
+    day = kv_get_int(check, f"push_day_IFX.DE_{datetime.now().date().isoformat()}")
+    check.close()
+    assert day == 1  # exactly ONE day slot consumed for both payloads
+    assert len(calls) == 1
+    # and its id is flagged pushed — the HTML part never unlocks a second try
+    assert openpaw_send.main(["--file", str(payload_file), "--db", str(db_path)]) == 2
+    assert len(calls) == 1
+
+
+def test_pure_build_message_v2_no_drift_vs_the_fixed_envelope_contract() -> None:
+    """The v2 builder is a pure string concat: markdown + ONE separator +
+    subject/pub-filename line + the filled two-action prompt + html. Nothing
+    must be able to lose the markdown payload or emit two separators."""
+    md = "# Proposal IFX.DE — 2026-12-23T12:00:00+00:00\n\nPROPOSAL-ID: p-pure\n\nbody"
+    html = "<!DOCTYPE html>\n<html><body>page</body></html>"
+    msg = openpaw_send.build_message_v2(
+        md,
+        html,
+        "IFX.DE",
+        "2026-12-23",
+        "semifin-proposal-2026-12-23-IFX.DE.html",
+    )
+    assert set(msg) == {"text"}  # one JSON field, one newline frame below
+    text = msg["text"]
+    frame = json.dumps(msg, ensure_ascii=False) + "\n"
+    assert json.loads(frame) == msg  # single-frame round-trip invariant
+    # order: markdown payload → separator → subject/filename → prompt → html
+    assert (
+        text.index("PROPOSAL-ID: p-pure")
+        < text.index(openpaw_send.HTML_PAYLOAD_SEP)
+        < text.index("pub filename:")
+        < text.index("Perform exactly two actions")
+        < text.index("<!DOCTYPE html>")
+    )
+    assert text.count(openpaw_send.HTML_PAYLOAD_SEP) == 1
+    assert md in text and html in text
+    assert 'Subject line to use: "SemiFin proposal IFX.DE ready · 2026-12-23"' in text
+
+
+def test_pure_build_message_v2_symbols_and_dates_without_brace_accidents() -> None:
+    """The template literals survive a symbol containing the brace-subst
+    pattern and an empty symbol (defensive: the fallback '?' name path)."""
+    msg = openpaw_send.build_message_v2("md-body", "<html/>", "", "", "pub.html")
+    text = msg["text"]
+    assert "{SYMBOL}" not in text and "{DATE}" not in text  # fully filled-in
+    assert "pub filename: pub.html" in text
+    assert "SemiFin proposal  ready · " in text  # empty symbol/date degrade
+
+
+# --------------------------------------------------------------------------- #
+# Stage F adversarial: payload separator edge cases (HTML payload absent)      #
+# --------------------------------------------------------------------------- #
+
+
+def test_cli_dry_run_no_html_flag_omits_separator_and_v2_prompt(tmp_path) -> None:
+    """--no-html at the CLI boundary: the printed JSON frame is the plain v1
+    envelope — no separator, no two-action prompt, no pub filename line."""
+    payload = tmp_path / "payload.md"
+    payload.write_text(_payload("cli-v1"), encoding="utf-8")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "scripts/openpaw_send.py",
+            "--dry-run",
+            "--no-html",
+            "--file",
+            str(payload),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+        cwd=str(Path(__file__).resolve().parents[1]),
+    )
+    assert proc.returncode == 0, proc.stderr
+    lines = proc.stdout.splitlines()
+    assert len(lines) == 1
+    text = json.loads(lines[0])["text"]
+    assert openpaw_send.HTML_PAYLOAD_SEP not in text
+    assert "Perform exactly two actions" not in text
+    assert "pub filename:" not in text
+    assert openpaw_send.PUSH_PROMPT in text and "PROPOSAL-ID: cli-v1" in text
+
+
+def test_cli_dry_run_empty_source_file_degrades_to_v1_frame(tmp_path) -> None:
+    """An empty markdown file ⇒ no identity head/date ⇒ _html_payload misses
+    AND the envelope is the v1 push (fail-open, no separator) — an empty
+    payload must not smuggle a v2 frame in."""
+    payload = tmp_path / "payload.md"
+    payload.write_text("", encoding="utf-8")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "scripts/openpaw_send.py",
+            "--dry-run",
+            "--file",
+            str(payload),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+        cwd=str(Path(__file__).resolve().parents[1]),
+    )
+    assert proc.returncode == 0, proc.stderr
+    text = json.loads(proc.stdout.splitlines()[0])["text"]
+    assert openpaw_send.HTML_PAYLOAD_SEP not in text
+    assert "Perform exactly two actions" not in text
+    assert "pub filename:" not in text
+
+
+def test_cli_dry_run_v2_separator_carries_exactly_one_frame(tmp_path) -> None:
+    """The happy-path dry-run frame carries the separator once, with the
+    markdown BEFORE it and the HTML after it — one invocation, ordered."""
+    payload = tmp_path / "payload.md"
+    payload.write_text(_payload("cli-v2"), encoding="utf-8")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "scripts/openpaw_send.py",
+            "--dry-run",
+            "--file",
+            str(payload),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+        cwd=str(Path(__file__).resolve().parents[1]),
+    )
+    assert proc.returncode == 0, proc.stderr
+    lines = proc.stdout.splitlines()
+    assert len(lines) == 1  # ONE invocation-frame (the second payload rides inside)
+    text = json.loads(lines[0])["text"]
+    sep = openpaw_send.HTML_PAYLOAD_SEP
+    assert text.count(sep) == 1
+    assert (
+        text.index("PROPOSAL-ID: cli-v2")
+        < text.index(sep)
+        < text.index("<!DOCTYPE html>")
+    )
+    assert "pub filename: semifin-proposal-2026-12-23-IFX.DE.html" in text
+    assert 'Subject line to use: "SemiFin proposal IFX.DE ready · 2026-12-23"' in text
+    # frame is intact JSON (the multi-payload body never breaks serialization)
+    frame = json.dumps({"text": text}, ensure_ascii=False) + "\n"
+    assert json.loads(frame) == {"text": text}
+
+
+def test_v2_payload_identity_reads_only_the_markdown_not_the_html() -> None:
+    """parse_proposal_identity must stay the v1 reader: the HTML payload
+    (which contains '# Proposal'-like prose and dates) must not influence
+    the id/symbol used for the discipline."""
+    md = _payload("p-id-src")
+    html = "# Proposal IFX.DE — 2026-12-23T12:00:00+00:00\n<html>prose</html>"
+    combined = f"{md}\n\n{openpaw_send.HTML_PAYLOAD_SEP}\n{html}"
+    assert openpaw_send.parse_proposal_identity(combined) == ("p-id-src", "IFX.DE")
