@@ -1074,3 +1074,54 @@ def test_run_forever_sigterm_releases_lock() -> None:
     asyncio.run(_run_until_term())
     assert kv_get(conn, KEY_LOCK_TS, None) in ("", None)  # released via finally
     conn.close()
+
+
+def test_instance_lock_probe_never_writes() -> None:
+    """claim=False probe: reports free/stale/held without touching the kv."""
+    conn = open_db(":memory:")
+    clock = _Clock(T0)
+    # free → True, and stays free (no claim write)
+    assert instance_lock_acquire(conn, clock, claim=False) is True
+    assert kv_get(conn, KEY_LOCK_TS, None) in ("", None)
+    # a third party claims; probe keeps saying held and writes nothing
+    assert instance_lock_acquire(conn, clock) is True
+    clock.advance(10.0)
+    assert instance_lock_acquire(conn, clock, claim=False) is False
+    assert kv_get(conn, KEY_LOCK_TS) == _iso(T0)
+    # beyond the stale window the probe says free — still without claiming
+    clock.advance(200.0)
+    assert instance_lock_acquire(conn, clock, claim=False) is True
+    assert kv_get(conn, KEY_LOCK_TS) == _iso(T0)
+    conn.close()
+
+
+def test_run_forever_takes_over_stale_probed_lock() -> None:
+    """Regression for the cutover restart-loop: the CLI pre-check probes a
+    stale lock without claiming, and run_forever's own acquire then takes
+    the lock over and proceeds to tick (single acquisition)."""
+    conn = open_db(":memory:")
+    clock = _Clock(T0)
+    # an old dead holder leaves a stale ts beyond the stale window
+    kv_set(conn, KEY_LOCK_TS, _iso(T0 - timedelta(seconds=301)))
+    state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
+    cfg_path = tmp_cfg_factory(conn)
+    sup = _make_supervisor(conn, cfg_path, wire=_wire(state, ["IFX.DE"]), clock=clock)
+    # CLI pre-check (probe only): proceeds, and the kv ts is still stale
+    assert instance_lock_acquire(sup.conn, sup.clock, claim=False) is True
+    stale_ts = kv_get(conn, KEY_LOCK_TS)
+    assert stale_ts == _iso(T0 - timedelta(seconds=301))
+
+    async def _run_until_taken_over() -> None:
+        task = asyncio.create_task(sup.run_forever(poll_seconds=0.01))
+        await asyncio.sleep(0.05)  # entry: acquire claimed + loop ticking
+        assert kv_get(conn, KEY_LOCK_TS, None) not in ("", None)
+        assert kv_get(conn, KEY_LOCK_TS) == _iso(T0)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    asyncio.run(_run_until_taken_over())
+    assert state["waves"]  # actually entered the loop and ticked
+    # released in finally → next start is immediate
+    assert instance_lock_acquire(conn, clock) is True
+    conn.close()

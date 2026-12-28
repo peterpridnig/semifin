@@ -115,8 +115,9 @@ def instance_lock_acquire(
     clock: Clock,
     *,
     stale_seconds: float = LOCK_STALE_SECONDS,
+    claim: bool = True,
 ) -> bool:
-    """Acquire the DB-backed single-instance lock (S18).
+    """Acquire or probe the DB-backed single-instance lock (S18).
 
     kv ``instance_lock_ts`` + stale-ts takeover: an alive holder keeps the ts
     fresh (``run_forever`` renews every ``LOCK_RENEW_INTERVAL`` s), so a
@@ -125,6 +126,12 @@ def instance_lock_acquire(
     (two cold starts within one write) collapse to one winner by last-write
     semantics + re-read; both-lose is impossible because the writer's own
     ts always satisfies staleness. Returns True when the lock is held.
+
+    ``claim=False`` runs a read-only probe (no kv write): True iff the lock
+    is free or stale. Used by the CLI pre-check in ``scripts/supervisor.py``
+    so the *only* write happens in ``run_forever``'s single acquire — a
+    probe-claim by the pre-check would be renewed-and-then-refused by
+    ``run_forever``'s own acquire against itself.
     """
     holder_ts = _parse_lock_ts(kv_get(conn, KEY_LOCK_TS))
     now = clock()
@@ -133,6 +140,8 @@ def instance_lock_acquire(
         holder_ts = None
     if holder_ts is not None and (now - holder_ts).total_seconds() < stale_seconds:
         return False
+    if not claim:
+        return True
     kv_set(conn, KEY_LOCK_TS, now.isoformat(timespec="seconds"))
     return True
 

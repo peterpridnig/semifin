@@ -198,9 +198,15 @@ def _open_ro(db_path: str | None) -> sqlite3.Connection | None:
 
 
 def _run_locked(conn: sqlite3.Connection, args: argparse.Namespace) -> int | None:
-    """S18 single-instance gate for the ``run`` command (None → proceed)."""
+    """S18 single-instance gate for the ``run`` command (None → proceed).
+
+    Probe-only (``claim=False``): this pre-check never writes the lock ts.
+    ``run_forever`` performs the single claiming acquire itself, so a
+    startup probe cannot self-sabotage by writing a fresh ts that
+    ``run_forever``'s own acquire then refuses against.
+    """
     sup = build(conn, args.cfg)
-    if instance_lock_acquire(sup.conn, sup.clock):
+    if instance_lock_acquire(sup.conn, sup.clock, claim=False):
         return None
     holder = ts_local(kv_get(conn, KEY_LOCK_TS) or "") or kv_get(conn, KEY_LOCK_TS, "")
     print(
