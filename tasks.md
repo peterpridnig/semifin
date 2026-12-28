@@ -353,3 +353,31 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   `Semifin-proposal-2026-12-28T0915-IFX.DE.html` + full-proposal mail.
   Suite 659 → **662 passed**. Next: S18 (service runtime + lock),
   S19 (CI gate), S20 (CET display), optional S15.
+- 2026-12-28 — **Cleanup batch: B2 nits + black debt + read_brief tool**
+  (items 4–6 of the remaining list; S15 still open by choice). black
+  debt cleared in src/budget.py + src/risk.py (format-only). B2 cosmetic
+  nits 1–4 from commit b15e17f: dead `except BudgetCutError` dropped in
+  news/sector/scout run_brief_async; news+sector analysts now read
+  models.tierA/tierB via `_model_for(cfg)` (pinned NEWS_MODEL/
+  SECTOR_MODEL stay as fallback); `_fetch_fx` emits structured
+  `{currency,pair,error}` rows on fx failure (prompt: error row ⇒ no
+  fx_impact entry); ToolCallLogger fd cached per module in market/depot/
+  screener (`_LOGGER`/`_LOGGER_KEY`). New chat tool
+  `skills/semifin/brief_client.py` — read-only `read_brief(kind,limit)`
+  over the briefs table (kinds market/news/sector/scout, limit ≤ 50),
+  wired into scripts/chat.py (whitelist + registry + system prompt),
+  audit JSONL per call. 14 new tests (abc7592). Gate 681 → **695**.
+- 2026-12-28 — **Docs resume-point sync (item 2)**: AGENTS.md resume
+  point, README startup, runbook §1 hard-stop + live-watch now all state
+  the systemd user service `semifin` as production host; tmux demoted to
+  documented manual fallback (7ec2546).
+- 2026-12-28 — **Fresh HAL publish proof (item 3)**: full S17b contract
+  delivered live via HAL chat — page semifin-full-proposal.html with the
+  back-to-hub button kept, mail "Semifin proposal 2026-12-28 14:33 CET —
+  IFX.DE BUY (proposal id 13)" with the FULL proposal markdown in the
+  body (not link-only), no orders placed. HAL's flag turned into code:
+  the stored ladder (proposal 3, targets 50→49.22) was a real
+  derive_levels ordering bug — `_above_entry` never price-sorted; now
+  ascending, regression test pins the case (2b0bf7c). Gate 695 → **696**
+  (mini: pull + gate 696 + ruff green, `systemctl --user restart
+  semifin` → active, NEWS/SECTOR/PROPOSAL heartbeats ok after restart).
