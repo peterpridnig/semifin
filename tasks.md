@@ -273,3 +273,20 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   agents on the merged steps, live mini deploy + one HAL digest and
   proposal publish (Done criteria), then S18 (service runtime + lock),
   S19 (CI gate), S20 (CET display).
+- 2026-12-28 — Stage F test + review agents ran on the merged steps
+  (§3 flow): tester added 13 adversarial cases (S17 v2→v1 degrade paths,
+  separator/frame edges; S16 mode=ro negatives) → suite 643→656; fixed a
+  latent blank-render edge in `_html_payload` (empty HTML degrades to v1
+  instead of publishing a blank page). Reviewer verdict: S17 envelope,
+  XSS-escape routing, derivation labelling, tests OK; 2 BLOCKING in S21
+  decision.py — (1) bare-alias promotion kept the bare key so one
+  resistance slot yielded duplicate targets ('45','45') through
+  validation; (2) a resistance-only brief reached the schema's
+  "BUY/SELL require ≥ 1 target" and crashed the propose script path
+  (root pre-existing, reach widened by S21's alias path). Both fixed
+  root-cause in decision.py (alias consumed on promote + value-dedup on
+  target candidates; second no-levels floor rung demoting entry-only
+  trades to HOLD with "action-lost: no-target-while-BUY") + 3 regression
+  tests → 659 passed (90a223f). Non-blocking items also fixed: 4
+  internal interpolations escaped in digest_html, OSError-safe file
+  reads in both renderers (56adb5c). Gate green 659, ruff + black clean.
