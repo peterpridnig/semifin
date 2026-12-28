@@ -468,12 +468,12 @@ def _card_loop(data: dict) -> str:
         if row is None:
             lines.append(f"{agent}: no heartbeat recorded (DB window)")
         else:
-            lines.append(f"{agent}: {_e(row['health'])} (ts {row['ts']})")
+            lines.append(f"{agent}: {_e(row['health'])} (ts {_e(row['ts'])})")
     need = sum(1 for r in data["heartbeats"] if "needs restart" in r["health"])
     newest = max((str(r["ts"]) for r in data["heartbeats"]), default="-")
     verdict = (
         f'<p id="loop-alive">loop evidence: {need} agent(s) need restart; '
-        f"newest heartbeat ts {newest}</p>"
+        f"newest heartbeat ts {_e(newest)}</p>"
     )
     ul = "".join(f"<li>{line}</li>" for line in lines)
     return f"<ul>{ul}</ul>{verdict}"
@@ -568,7 +568,8 @@ def _card_news(data: dict) -> str:
 
 def _card_proposals(data: dict) -> str:
     counts = (
-        ", ".join(f"{r['status']}: {r['n']}" for r in data["proposal_counts"]) or "none"
+        ", ".join(f"{_e(r['status'])}: {_e(r['n'])}" for r in data["proposal_counts"])
+        or "none"
     )
     body = [f"<p>lifecycle counts — {counts} (§8)</p>"]
     if data["proposals_open"]:
@@ -607,7 +608,8 @@ def _card_proposals(data: dict) -> str:
     depot = {r["key"]: r["value"] for r in data["depot"]}
     if data["depot"]:
         body.append(
-            f"<p class='quiet'>depot (§7.2, computed {depot.get('computed_at', '—')}):"
+            "<p class='quiet'>depot (§7.2, computed "
+            f"{_e(depot.get('computed_at') or '—')}):"
             " currency "
             f"{_e(depot.get('currency'))}, as_of {_e(depot.get('as_of'))}"
             + (

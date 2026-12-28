@@ -459,14 +459,14 @@ def _markdown_from_row(
 
 def _markdown_from_row_obj(row) -> str | None:
     """Markdown rebuild from one proposals row (file first, payload json 2nd)."""
-    file_path = (
+    file_md = _read_text(
         Path(__file__).resolve().parents[1]
         / "results"
         / "proposals"
         / f"{str(row['ts'])[:10]}-{row['symbol']}.md"
     )
-    if file_path.exists():
-        return file_path.read_text(encoding="utf-8", errors="replace")
+    if file_md is not None:
+        return file_md
     try:
         payload = json.loads(row["json"]) if row["json"] else {}
     except json.JSONDecodeError:

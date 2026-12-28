@@ -53,6 +53,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.styles import BASE_CSS, escape_html, page_shell
 from src.db import default_path
 
+
+def _read_text(path: Path) -> str | None:
+    """File read or None (OSError-safe — the explainer must stay reachable)."""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
 __all__ = [
     "DATA_LABEL",
     "SECTION_MARKERS",
@@ -554,14 +563,14 @@ def _markdown_from_row(row_id: int, db_path: str | Path | None) -> str | None:
         row = conn.execute("SELECT * FROM proposals WHERE id = ?", (row_id,)).fetchone()
         if row is None:
             return None
-        file_path = (
+        file_md = _read_text(
             REPO_ROOT
             / "results"
             / "proposals"
             / f"{str(row['ts'])[:10]}-{row['symbol']}.md"
         )
-        if file_path.exists():
-            return file_path.read_text(encoding="utf-8", errors="replace")
+        if file_md is not None:
+            return file_md
         return _markdown_from_row_payload(row)
     finally:
         conn.close()
