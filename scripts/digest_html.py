@@ -43,9 +43,9 @@ from typing import Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.styles import BASE_CSS
 from scripts.styles import escape_html as _esc_html
-from src.display_time import ts_local
+from scripts.styles import page_shell
+from src.display_time import to_local, ts_local
 from src.schemas import DISCLAIMER
 
 sys.path.pop(0)  # keep the script import-clean once src.* is resolved
@@ -413,28 +413,78 @@ def collect(conn: sqlite3.Connection) -> dict:
     }
 
 
-# --- render: 7 fixed cards + disclaimer footer (single-file HTML) -------------
+# --- render: approved plain-language card page (single-file HTML) -------------
 
-#: Grid + card layout on top of the shared BASE_CSS (scripts/styles.py).
-#: Kept here because the 7-card two-column layout is the digest page's own
-#: shape; everything shared (typography, base cards, tables, badges) comes
-#: from the single stylesheet source.
-_DIGEST_CSS: str = BASE_CSS + """
-
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
-.full{grid-column:1/-1}
-.meta{color:#5a6478;font-size:.85rem;margin-bottom:1rem}
-footer{margin-top:1.2rem;font-size:.8rem;color:#5a6478}
+#: Digest-specific stylesheet (approved plain-language design, session file
+#: ``digest-2026-12-26.html``, user-confirmed 2026-12-29). Stays separate
+#: from BASE_CSS so the proposal explainer page keeps its look; the page
+#: SHELL (doctype, back-to-hub pill) still comes from scripts.styles.
+_DIGEST_CSS: str = """
+:root {
+  --bg: #f4f6f8; --card: #ffffff; --ink: #1c2733; --muted: #61707d;
+  --green: #1a7f4b; --green-bg: #e6f4ec; --red: #b3261e; --red-bg: #fbeae9;
+  --amber: #9a6b00; --amber-bg: #fdf3d7; --blue: #1a5276; --blue-bg: #e8f0f7;
+  --line: #dde4ea; --accent: #1a5276; --soft: #e8f0f7;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px 16px 48px; background: var(--bg);
+       font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+       color: var(--ink); line-height: 1.5; }
+h1 { margin: 0 0 4px; font-size: 26px; }
+.sub { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+        padding: 18px 20px; margin-bottom: 16px; }
+.card h2 { margin: 0 0 10px; font-size: 17px; display: flex;
+          align-items: center; gap: 8px; }
+.big { font-size: 34px; font-weight: 700; margin: 4px 0; }
+.unit { font-size: 18px; color: var(--muted); font-weight: 400; }
+.muted { color: var(--muted); font-size: 13.5px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12.5px;
+     text-transform: uppercase; letter-spacing: .03em; padding: 6px 8px;
+     border-bottom: 1px solid var(--line); }
+td { padding: 7px 8px; border-bottom: 1px solid #eef2f5; }
+tr:last-child td { border-bottom: none; }
+.pill { display: inline-block; padding: 2px 10px; border-radius: 999px;
+        font-size: 12.5px; font-weight: 600; }
+.ok    { background: var(--green-bg); color: var(--green); }
+.warn  { background: var(--amber-bg); color: var(--amber); }
+.bad   { background: var(--red-bg);  color: var(--red); }
+.info  { background: var(--blue-bg); color: var(--blue); }
+.up    { color: var(--green); font-weight: 600; }
+.down  { color: var(--red); font-weight: 600; }
+.numbers { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.num { flex: 1 1 160px; background: #f8fafc; border: 1px solid var(--line);
+       border-radius: 8px; padding: 12px 14px; }
+.num .label { font-size: 12.5px; color: var(--muted); }
+.num .val { font-size: 20px; font-weight: 700; margin-top: 2px; }
+.news-item { padding: 10px 0; border-bottom: 1px solid #eef2f5; }
+.news-item:last-child { border-bottom: none; }
+.news-item .when { color: var(--muted); font-size: 12.5px; }
+footer { color: var(--muted); font-size: 12.5px; text-align: center; margin-top: 24px; }
+/** page_shell layout: center the approved design's wrap column */
+.back-btn { display: inline-flex; align-items: center; gap: 0.4rem;
+            margin: 0 0 8px; padding: 0.45rem 0.9rem; background: var(--card);
+            border: 1px solid var(--line); border-radius: 8px;
+            color: var(--accent); text-decoration: none; font-size: 0.85rem;
+            font-weight: 600; }
+.back-btn:hover { background: var(--soft); }
+main { max-width: 860px; margin: 0 auto; padding: 0; }
 """
 
 
 #: Stable per-card section markers (HAL's publish step verifies them).
+#: The 2026-12-29 plain-language restyle adds the depot + sector cards the
+#: approved design shows (money, sector weather); existing ids keep their
+#: names so older publish-side checks never break on a rename.
 CARD_IDS: Final[tuple[str, ...]] = (
     "card-loop",
     "card-mode",
+    "card-depot",
     "card-market",
     "card-bias-drift",
     "card-news",
+    "card-sector",
     "card-proposals",
     "card-health",
 )
@@ -472,12 +522,152 @@ def _table(headers: list[str], rows: list[list[str]]) -> str:
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
+def body_table(headers: list[str], rows: list[list[str]]) -> str:
+    """A rich-HTML table for the plain-language cards: headers escape
+    once, cells pass through VERBATIM (callers embed pills/b spans and
+    escape every payload-derived fragment themselves)."""
+    head = "".join(f"<th>{_e(h)}</th>" for h in headers)
+    body = "".join(
+        "<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>" for cells in rows
+    )
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+
+
 def _card(card_id: str, title: str, body: str, *, full: bool = False) -> str:
+    """One section card; ``full`` is a legacy tw-column-grid hook (unused)."""
     cls = "card full" if full else "card"
     return f'<section id="{card_id}" class="{cls}"><h2>{_e(title)}</h2>{body}</section>'
 
 
+def _pill(kind: str, text: str, **attrs: str) -> str:
+    """A ``.pill``span (ok/warn/bad/info); attrs join as extra attributes."""
+    extra = "".join(f' {k}="{_e(v)}"' for k, v in attrs.items())
+    return f'<span class="pill {kind}"{extra}>{_e(text)}</span>'
+
+
+def mood_word(value: Decimal | None) -> str:
+    """Plain-language mood label next to a -1..1 score (approved design:
+    "mildly/slightly/hard bullish·bearish", 0 = neutral). Same thresholds
+    as :func:`bias_band` — one scale, the band's plain words."""
+    if value is None:
+        return "n/a"
+    if value <= Decimal("-0.60"):
+        return "strong bear"
+    if value < Decimal("-0.20"):
+        return "bearish"
+    if value <= Decimal("0.20"):
+        return "neutral"
+    if value < Decimal("0.60"):
+        return "bullish"
+    return "bull"
+
+
+def mood_arrow(value: Decimal | None) -> str:
+    """Direction glyph: ↑ for positive scores, ↓ negative, — zero/unknown."""
+    if value is None:
+        return "—"
+    if value > Decimal("0"):
+        return "↑"
+    if value < Decimal("0"):
+        return "↓"
+    return "—"
+
+
+def trend_word(first_bias: str | None, last_bias: str | None) -> str:
+    """Plain-language 24 h drift word from digest 13's two verbatim ends."""
+    a, b = _to_decimal(first_bias or ""), _to_decimal(last_bias or "")
+    if a is None or b is None:
+        return "n/a"
+    delta = b - a
+    if delta > Decimal("0.10"):
+        return "warming up"
+    if delta < Decimal("-0.10"):
+        return "cooling down"
+    return "steady"
+
+
+def news_dot(direction: str | None) -> str:
+    """🟢/⚪/🔻 dot before a headline (approved design)."""
+    d = (direction or "").strip().lower()
+    if d == "bullish":
+        return "🟢"
+    if d == "bearish":
+        return "🔻"
+    return "⚪"
+
+
+def _fmt_money(value: object) -> str:
+    """Thousand-grouped display copy derived from a decimal-string (§11:
+    storage/SQL stays verbatim; grouping happens only at render, via
+    Decimal — never float)."""
+    d = value if isinstance(value, Decimal) else _to_decimal(str(value or ""))
+    if d is None:
+        return "n/a"
+    return f"{d:,.2f}"
+
+
+def _pct(value: object, base: object) -> str:
+    """Percentage of ``value`` vs ``base`` as display copy (Decimal-only;
+    '—' when either side is unparsable or base is zero)."""
+    v = _to_decimal(str(value or ""))
+    b = _to_decimal(str(base or ""))
+    if v is None or b is None or b == 0:
+        return "—"
+    return f"{((v - b) / b * Decimal(100)):+.1f}%"
+
+
+def _short_ts(ts: str | None) -> str:
+    """``dd Mon, HH:MM`` display copy: local clock (S20), storage UTC."""
+    local = ts_local(ts) if ts else ""
+    if not local or local == (ts or ""):
+        return ts or "-"
+    loc_dt = to_local(ts)
+    if loc_dt is None:
+        return local
+    return loc_dt.strftime("%d %b, %H:%M")
+
+
+# --- card renderers (approved plain-language design; SQL stays pinned) -------
+
+
 def _card_loop(data: dict) -> str:
+    need = sum(1 for r in data["heartbeats"] if "needs restart" in r["health"])
+    stale_names = sorted(
+        str(r["agent"]) for r in data["heartbeats"] if "needs restart" in r["health"]
+    )
+    newest = max((str(r["ts"]) for r in data["heartbeats"]), default="-")
+    newest_disp = ts_local(newest) if newest != "-" else "-"
+    if need == 0:
+        verdict = _pill("ok", "YES — alive and working", id="loop-alive")
+    elif need <= 1:
+        verdict = _pill("warn", f"RUNNING, {need} agent needs a look", id="loop-alive")
+    else:
+        verdict = _pill("bad", f"RUNNING, {need} agents need a look", id="loop-alive")
+    mode = data["mode"]
+    usage = str(mode.get("llm_calls_used_this_hour") or "0")
+    cap = str(mode.get("max_llm_calls_per_hour") or "?")
+    fresh = [r for r in data["heartbeats"] if "needs restart" not in r["health"]]
+    if fresh:
+        newest_age = min(int(r["age_min"]) for r in fresh)
+        cadence_txt = (
+            "Its agents wrote their newest brief "
+            + str(newest_age)
+            + " minutes before this snapshot."
+        )
+    else:
+        cadence_txt = "No fresh agent briefs in the DB window."
+    detail = (
+        "The supervising loop is up"
+        f" (service <b>semifin</b>). {cadence_txt} "
+        f"Budget used this hour: {usage} of {cap} AI calls. "
+        f"Newest agent report: {newest_disp}."
+    )
+    if stale_names:
+        detail += f" Needs a look: {', '.join(stale_names)}."
+    return f"<p>{verdict}</p><p class='muted'>{detail}</p>"
+
+
+def _card_mode(data: dict) -> str:
     beats = {str(r["agent"]): r for r in data["heartbeats"]}
     key_agents = ("NEWS", "SECTOR", "SCOUT", "SUPERVISOR")
     lines = []
@@ -486,244 +676,478 @@ def _card_loop(data: dict) -> str:
         if row is None:
             lines.append(f"{agent}: no heartbeat recorded (DB window)")
         else:
-            lines.append(f"{agent}: {_e(row['health'])} (ts {_e(ts_local(row['ts']))})")
-    need = sum(1 for r in data["heartbeats"] if "needs restart" in r["health"])
-    newest = max((str(r["ts"]) for r in data["heartbeats"]), default="-")
-    newest_disp = ts_local(newest) if newest != "-" else "-"
-    verdict = (
-        f'<p id="loop-alive">loop evidence: {need} agent(s) need restart; '
-        f"newest heartbeat ts {_e(newest_disp)}</p>"
-    )
+            line = f"{agent}: {_e(row['health'])} (ts {_e(ts_local(row['ts']))})"
+            detail = str(row.get("detail") or "").strip()
+            if detail:
+                line += f" — {_e(detail)}"
+            lines.append(line)
     ul = "".join(f"<li>{line}</li>" for line in lines)
-    return f"<ul>{ul}</ul>{verdict}"
-
-
-def _card_mode(data: dict) -> str:
-    mode = data["mode"]
-    usage = str(mode.get("llm_calls_used_this_hour") or "0")
-    cap = str(mode.get("max_llm_calls_per_hour") or "?")
-    paused = "paused" if str(mode.get("paused")) == "1" else "running"
-    scout = mode.get("scout_last_run") or "-"
-    scout_age = data.get("scout_age_min")
-    scout_note = "" if scout_age is None else f" ({scout_age} min ago)"
+    paused = "paused" if str(data["mode"].get("paused")) == "1" else "running"
+    preset = _e(data["mode"].get("budget_preset") or "(unset)")
+    parts = [
+        f"<p>mode: {paused}; budget_preset: {preset}; scout_last_run: "
+        f"{_e(data['mode'].get('scout_last_run') or '-')}</p><ul>{ul}</ul>"
+    ]
     ks = data["killswitch_state"]
     if data["killswitch_deadline_passed"]:
         ks += " — deadline passed; supervisor should clear it on next cycle"
-    preset = _e(mode.get("budget_preset") or "(unset)")
-    co = (
-        f"<p class='warn'>{_e(data['co_presence'])}</p>"
-        if data.get("co_presence")
-        else ""
-    )
-    return (
-        f"<p>mode: {paused}; budget_preset: {preset}</p>"
-        f"<p>LLM budget this hour: {usage}/{cap} calls (UTC hour)</p>"
-        f"<p>scout_last_run: {scout}{_e(scout_note)}</p>"
-        f"<p class='{'bad' if data['killswitch_on'] else 'quiet'}'>{_e(ks)}</p>" + co
-    )
+    parts.append(f"<p class='muted'>{_e(ks)}</p>")
+    note = data.get("co_presence")
+    if note:
+        parts.append(f"<p class='warn'>{_e(note)}</p>")
+    return "".join(parts)
 
 
 def _card_market(data: dict) -> str:
     if not data["market"]:
         return "<p class='quiet'>no market briefs yet</p>"
-    headers = ["symbol", "ts", "age_min", "regime", "direction", "bias", "band", "conf"]
+
+    drift_by_symbol = {str(r["symbol"]): r for r in data["drift"]}
+    out = [
+        "<p class='muted'>Score runs from -1 (bearish) to +1 (bullish)."
+        " 0 means neutral.</p>"
+    ]
     rows = []
     for r in data["market"]:
-        bias = r.get("bias")
+        symbol = str(r["symbol"])
+        bias_raw = str(r.get("bias")) if r.get("bias") is not None else None
+        bias = _to_decimal(bias_raw) if bias_raw else None
+        first = drift_by_symbol.get(symbol)
+        first_bias = str(first["first_bias"]) if first else None
+        last_bias = str(first["last_bias"]) if first else None
+        trend = trend_word(first_bias, last_bias) if first else "n/a"
+        updown = "up" if (bias or Decimal(0)) > 0 else "down"
+        band = mood_word(bias)
         rows.append(
             [
-                _e(r["symbol"]),
-                _e(r["ts"]),
-                str(r["age_min"]),
-                _e(r.get("regime")),
-                _e(r.get("direction")),
-                _e(bias),
-                _e(bias_band(str(bias) if bias is not None else None)),
-                _e(r.get("confidence") or "n/a"),
+                f"<b>{symbol}</b>",
+                f"<span class='{updown if bias else ''}'>{bias_raw or 'n/a'}"
+                f" {mood_arrow(bias)}</span> {band}",
+                f"{first_bias or 'n/a'}"
+                + (f" {mood_word(_to_decimal(first_bias))}" if first_bias else ""),
+                (
+                    "<span class='"
+                    + (
+                        "up"
+                        if trend == "warming up"
+                        else "down" if trend == "cooling down" else "muted"
+                    )
+                    + "'>"
+                    + trend
+                    + "</span>"
+                    if first
+                    else "n/a"
+                ),
             ]
         )
-    return _table(headers, rows)
+    out.append(body_table(["Stock", "Now", "24 hours ago", "Trend"], rows))
+    return "".join(out)
 
 
 def _card_bias_drift(data: dict) -> str:
-    if not data["drift"]:
-        return "<p class='quiet'>no market briefs inside the 24 h window</p>"
-    headers = ["symbol", "briefs_24h", "first", "last", "drift"]
-    # raw values — _table escapes each cell exactly once (double-escaping
-    # any pre-escaped caller is how 'moved: x -&amp;gt; y' reached the page)
-    rows = [
-        [
-            str(r["symbol"]),
-            str(r["briefs_24h"]),
-            str(r["first_bias"]),
-            str(r["last_bias"]),
-            str(r["drift"]),
-        ]
-        for r in data["drift"]
-    ]
-    return _table(headers, rows)
+    beats = {str(r["agent"]): r for r in data["heartbeats"]}
+    lines = []
+    for agent in sorted(beats):
+        row = beats[agent]
+        line = f"{agent}: {_e(row['health'])} (ts {_e(ts_local(row['ts']))})"
+        detail = str(row.get("detail") or "").strip()
+        if detail:
+            line += f" — {_e(detail)}"
+        lines.append(line)
+    if not lines:
+        return "<p class='quiet'>no heartbeats in the DB window</p>"
+    ul = "".join(f"<li>{line}</li>" for line in lines)
+    return f"<ul>{ul}</ul>"
 
 
 def _card_news(data: dict) -> str:
     if not data["news"]:
-        return "<p class='quiet'>no news briefs yet</p>"
+        return "<p class='quiet'>no news briefs in the window (a drought is "
+        "a valid quiet state, not an outage)</p>"
     out: list[str] = []
     for r in data["news"]:
+        ts = _short_ts(str(r["ts"]))
+        headline = _e(r.get("headline") or "—")
         if str(r.get("class")) == "drought":
             out.append(
-                f"<p class='quiet' id='news-drought'>"
-                f"{_e(ts_local(r['ts']))} — quiet news: "
-                "no usable signal (valid §4.2 drought state, not an outage)</p>"
+                f"<div class='news-item' id='news-drought'><div>⚪ <b>{ts}</b>"
+                " — quiet news: no usable signal (valid, not an outage — "
+                "sources came back empty)</div></div>"
             )
         else:
-            affected = _e(r.get("affected") or "n/a")
-            direction = _e(r.get("direction") or "n/a")
-            confidence = _e(r.get("confidence") or "n/a")
-            sources = r.get("n_sources") or 0
+            affected = str(r.get("affected") or "").strip()
+            affected_words = affected if affected and affected != "n/a" else ""
+            direction = str(r.get("direction") or "info").strip().lower() or "info"
+            dot = news_dot(direction)
+            pill_kind = {"bullish": "ok", "bearish": "bad"}.get(direction, "info")
+            pill_text = f"{direction} · {affected_words}".strip(" ·")
             out.append(
-                f"<p>{_e(ts_local(r['ts']))} — {_e(r.get('headline'))} | affected: "
-                f"{affected} | direction: {direction} | confidence: "
-                f"{confidence} | sources: {sources}</p>"
+                f"<div class='news-item'><div>{dot} <b>{ts}</b> — {headline} "
+                f"🞄 <span class='pill {pill_kind}'>{_e(pill_text)}</span></div></div>"
             )
     return "".join(out)
 
 
-def _card_proposals(data: dict) -> str:
-    counts = (
-        ", ".join(f"{_e(r['status'])}: {_e(r['n'])}" for r in data["proposal_counts"])
-        or "none"
+def _card_sector(data: dict) -> str:
+    s = data.get("sector")
+    if not s:
+        return "<p class='quiet'>no sector brief in the DB window yet</p>"
+    scope = str(s.get("scope") or "—")
+    regime = str(s.get("regime") or "—")
+    bias_raw = str(s.get("bias")) if s.get("bias") is not None else None
+    stance = str(s.get("stance") or "—")
+    regime_pill = {
+        "crisis": _pill("bad", "crisis regime"),
+        "normal": _pill("ok", "calm regime"),
+        "recovery": _pill("ok", "recovery regime"),
+    }.get(regime.lower(), _pill("info", f"{regime} regime"))
+    bias_val = _to_decimal(bias_raw) if bias_raw else None
+    bias_word = mood_word(bias_val)
+    stance_pill = _pill(
+        "info", "overall stance: " + stance + ", score " + (bias_raw or "n/a")
     )
-    body = [f"<p>lifecycle counts — {counts} (§8)</p>"]
-    if data["proposals_open"]:
-        headers = [
-            "id",
-            "ts",
-            "symbol",
-            "action",
-            "entry",
-            "stop",
-            "t1",
-            "t2",
-            "horizon",
-            "size",
-            "conf",
-        ]
-        rows = [
-            [
-                str(r["id"]),
-                _e(r["ts"]),
-                _e(r["symbol"]),
-                _e(r["action"]),
-                _e(r.get("entry_zone") or "-"),
-                _e(r.get("stop") or "-"),
-                _e(r.get("target_1") or "-"),
-                _e(r.get("target_2") or "-"),
-                _e(r.get("horizon") or "-"),
-                _e(r.get("size_hint") or "-"),
-                _e(r.get("confidence") or "-"),
-            ]
-            for r in data["proposals_open"]
-        ]
-        body.append(_table(headers, rows))
-    else:
-        body.append("<p class='quiet'>no open proposals</p>")
-    depot = {r["key"]: r["value"] for r in data["depot"]}
-    if data["depot"]:
-        body.append(
-            "<p class='quiet'>depot (§7.2, computed "
-            f"{_e(depot.get('computed_at') or '—')}):"
-            " currency "
-            f"{_e(depot.get('currency'))}, as_of {_e(depot.get('as_of'))}"
-            + (
-                f", total_equity {money_or_na(depot.get('total_equity'))} "
-                f"{_e(depot.get('currency'))}"
-                if "total_equity" in depot
-                else " (totals withheld — offline marks incomplete; §11)"
-            )
-            + f", stale={_e(depot.get('stale'))}, symbols="
-            f"{_e(depot.get('symbol_count'))}</p>"
+    head = "<p>" + _e(scope) + " — " + regime_pill + " " + stance_pill
+    plain: list[str] = []
+    corr = str(s.get("correlation_flags") or "").strip()
+    if corr and corr.lower() not in ("none", "[]"):
+        plain.append(
+            "<li>The stocks in this sector are <b>moving in sync</b> right "
+            "now — spreading money across them adds less protection "
+            f"than usual (flags: {_e(corr)}).</li>"
         )
-    if data["candidates"]:
-        headers = ["id", "ts", "symbol", "company", "momentum", "news_score", "status"]
-        rows = [
+    if bias_val is not None:
+        plain.append(
+            f"<li>Overall sector mood is <b>{_e(bias_word)}</b> "
+            f"(score {_e(bias_raw or 'n/a')} on the -1..+1 scale).</li>"
+        )
+    fx = str(s.get("fx_impact") or "").strip()
+    if fx and fx.lower() not in ("{}", "none", "[]"):
+        plain.append("<li>Currency picture: " + _e(fx) + "</li>")
+    if not plain:
+        plain.append("<li>No notable stress flags in the latest brief.</li>")
+    return (
+        head
+        + "<p style='margin:6px 0 4px'>In plain words:</p>"
+        + "<ul style='margin:4px 0 8px; padding-left:20px'>"
+        + "".join(plain)
+        + "</ul>"
+    )
+
+
+def _card_proposals(data: dict) -> str:
+    heading = _card_proposals_heading(data)
+    return heading + _card_proposals_body(data)
+
+
+def _card_proposals_heading(data: dict) -> str:
+    counts = {str(r["status"]): int(r["n"]) for r in data["proposal_counts"]}
+    superseded = counts.get("superseded", 0) + counts.get("expired", 0)
+    open_rows = list(data["proposals_open"])
+    tail = "s" if len(open_rows) != 1 else ""
+    return (
+        "🎯 Waiting for your decision"
+        + (
+            f" ({len(open_rows)} open proposal{tail})"
+            if open_rows
+            else " (nothing open)"
+        )
+        + (f" — {superseded} superseded/expired" if superseded else "")
+    )
+
+
+def _card_proposals_body(data: dict) -> str:
+    counts = {str(r["status"]): int(r["n"]) for r in data["proposal_counts"]}
+    superseded = counts.get("superseded", 0) + counts.get("expired", 0)
+    open_rows = list(data["proposals_open"])
+    if not open_rows:
+        empty_note = (
+            str(superseded)
+            + " older proposal"
+            + ("s were" if superseded != 1 else " was")
+            + " superseded (replaced by newer conclusions or auto-expired)."
+            if superseded
+            else "No proposals in the window yet."
+        )
+        return (
+            "<p class='quiet'>nothing open right now</p>"
+            f"<p class='muted'>{empty_note}</p>"
+        )
+    tail = "s" if len(open_rows) != 1 else ""
+    count_line = (
+        "<p class='sub2'>"
+        + str(len(open_rows))
+        + " open proposal"
+        + tail
+        + (f" · {superseded} superseded/expired" if superseded else "")
+        + "</p>"
+    )
+    rows = []
+    for r in open_rows:
+        entry = _to_decimal(str(r.get("entry_zone") or "")) or Decimal(0)
+        stop = _to_decimal(str(r.get("stop") or ""))
+        t1 = _to_decimal(str(r.get("target_1") or ""))
+        t2 = _to_decimal(str(r.get("target_2") or ""))
+        conf = _to_decimal(str(r.get("confidence") or ""))
+        conf_pill = (
+            _pill("info", f"confidence {int(conf * Decimal(100))}%")
+            if conf is not None
+            else ""
+        )
+        act = str(r["action"]) or "—"
+        act_pill = {"BUY": "ok", "SELL": "bad"}.get(act.upper(), "info")
+        rows.append(
             [
-                str(r["id"]),
-                _e(r["ts"]),
-                _e(r["symbol"]),
-                _e(r.get("company")),
-                _e(r.get("momentum")),
-                _e(r.get("news_score")),
-                _e(r.get("status")),
+                f"<b>{_e(r['symbol'])} — {act}</b> {act_pill}",
+                f"Entry zone <b>≈ {_e(str(r.get('entry_zone') or '-'))}</b>",
+                f"Stop loss (sell if it falls here) <span class='down'>"
+                f"<b>{_e(str(r.get('stop') or '-'))}</b>"
+                + (f" ({_pct(stop, entry)})" if stop else "")
+                + "</span>",
+                f"First target (take profit) <span class='up'>"
+                f"<b>{_e(str(r.get('target_1') or '-'))}</b>"
+                + (f" ({_pct(t1, entry)})" if t1 else "")
+                + "</span>",
+                f"Second target <span class='up'>"
+                f"<b>{_e(str(r.get('target_2') or '-'))}</b>"
+                + (f" ({_pct(t2, entry)})" if t2 else "")
+                + "</span>",
+                f"Suggested size ≈ {_e(r.get('size_hint') or '-')} · "
+                f"horizon '{_e(r.get('horizon') or '-')}' {conf_pill}",
+                f"created {_e(_short_ts(str(r['ts'])))}",
             ]
-            for r in data["candidates"]
-        ]
-        body.append("<p>candidates (§4.5, research-only):</p>")
-        body.append(_table(headers, rows))
-    return "".join(body)
+        )
+    body = (
+        count_line
+        + body_table(["What", "Detail"], rows)
+        + (
+            "<p class='muted'>Nothing is executed automatically — the system "
+            "never trades; you decide and trade at your broker, then update "
+            "<code>config/depot.yaml</code>.</p>"
+        )
+    )
+    return body
+
+
+def _card_depot(data: dict) -> str:
+    depot = {str(r["key"]): str(r["value"]) for r in data["depot"]}
+    if not depot:
+        return (
+            "<p class='quiet'>no depot snapshot yet — it appears after the "
+            "supervisor's next proposal cycle</p>"
+        )
+    ccy = depot.get("currency") or "EUR"
+    total = depot.get("total_equity")
+    cash_only = depot.get("cash_in_base") if not total else None
+    headline_value = total or cash_only
+    body_parts: list[str] = []
+    if headline_value:
+        body_parts.append(
+            f"<div class='big'>{_e(_fmt_money(headline_value))}&nbsp;"
+            f"<span class='unit'>{_e(ccy)} total</span></div>"
+        )
+    else:
+        body_parts.append(
+            "<p class='quiet'>Account value is <b>withheld</b>, not "
+            "approximated: some leg could not be priced from the offline "
+            "candle stores (§11). Per-symbol facts below stay available."
+            "</p>"
+        )
+    if depot.get("stale") == "1":
+        body_parts.append(
+            "<p class='muted'>⚠️ Depot data is older than its freshness "
+            f"window (as_of <b>{_e(depot.get('as_of') or '—')}</b>) — "
+            "update <code>config/depot.yaml</code> after your trades.</p>"
+        )
+    tiles: list[str] = []
+    cash_keys = [k for k in depot if k.startswith("cash_") and "=" not in k]
+    base_key = f"cash_{ccy}" if f"cash_{ccy}" in depot else None
+    base_cash = depot.get("cash_in_base") or (depot.get(base_key) if base_key else None)
+    if base_cash:
+        tiles.append(
+            "<div class='num'><div class='label'>Cash available</div>"
+            "<div class='val'>" + _e(_fmt_money(base_cash)) + f" {_e(ccy)}</div></div>"
+        )
+    # a secondary foreign-cash leg shows as its own tile (skip the one
+    # already shown in 'Cash available')
+    if len(cash_keys) > 1:
+        for k in sorted(cash_keys):
+            if k == base_key:
+                continue
+            ccy_code = k[len("cash_") :]
+            tiles.append(
+                f"<div class='num'><div class='label'>Cash ({_e(ccy_code)})</div>"
+                f"<div class='val'>{_e(_fmt_money(depot[k]))}"
+                f" {_e(ccy_code)}</div></div>"
+            )
+    value_keys = [k for k in depot if k.startswith("value_")]
+    for k in sorted(value_keys):
+        sym = k[len("value_") :]
+        mark_ts = str(depot.get(f"mark_ts_{sym}") or "")
+        qty = str(depot.get(f"qty_{sym}") or "")
+        avg = str(depot.get(f"avg_{sym}") or "")
+        sub = ", ".join(
+            chunk
+            for chunk in (
+                f"{qty} shares" if qty else "",
+                f"avg {_e(avg)}" if avg else "",
+                f"priced {mark_ts[:10]}" if mark_ts else "",
+            )
+            if chunk
+        )
+        tiles.append(
+            f"<div class='num'><div class='label'>{_e(sym)}</div>"
+            f"<div class='val'>{_e(_fmt_money(depot[k]))} {_e(ccy)}</div>"
+            + (f"<div class='label'>{sub}</div>" if sub else "")
+            + "</div>"
+        )
+    if not value_keys and depot.get("symbol_count") == "0":
+        body_parts.append(
+            "<p class='muted'>No holdings at the moment — the account is "
+            "all cash right now.</p>"
+        )
+    if tiles:
+        body_parts.append(f"<div class='numbers'>{''.join(tiles)}</div>")
+    if depot.get("ledger_newer_rows") not in (None, "", "0"):
+        body_parts.append(
+            "<p class='muted'>The holdings ledger has entries newer than the "
+            "yaml anchor — the ledger wins for those symbols (§7.2).</p>"
+        )
+    body_parts.append(
+        f"<p class='muted' style='margin:10px 0 0'>Depot data as of "
+        f"<b>{_e(depot.get('as_of') or '—')}</b>. Bought or sold something? "
+        "Edit <code>config/depot.yaml</code> on mini (or record a ledger "
+        "row) and the next cycle re-reads it.</p>"
+    )
+    return "".join(body_parts)
 
 
 def _card_health(data: dict) -> str:
     if not data["heartbeats"]:
         return "<p class='quiet'>no heartbeats recorded</p>"
-    headers = ["agent", "ts", "age_min", "status", "detail", "health"]
-    rows = [
+    acts = {str(r["produced"]): int(r["n"]) for r in data.get("activity") or []}
+    briefs_sum = sum(n for k, n in acts.items() if k.startswith("briefs:"))
+    dead = acts.get("dead_letter", 0)
+    rows = []
+    ks = data["killswitch_state"]
+    if data["killswitch_deadline_passed"]:
+        ks += " — deadline passed; supervisor should clear it on next cycle"
+    ks_kind = "warn" if data["killswitch_on"] else "ok"
+    ks_text = (
+        "ACTIVE until " + str(ks.split("until ", 1)[-1].split(" —")[0])
+        if data["killswitch_on"]
+        else "off"
+    )
+    rows.append(
         [
-            _e(r["agent"]),
-            _e(r["ts"]),
-            str(r["age_min"]),
-            _e(r["status"]),
-            _e(r.get("detail") or "-"),
-            _e(r["health"]),
+            "<b>Kill-switch</b>",
+            _pill(ks_kind, ks_text),
+            "<span class='muted'>When active, BUY-class order-like actions are "
+            "paused as a precaution; the system keeps watching and analyzing."
+            "</span>",
         ]
-        for r in data["heartbeats"]
+    )
+    frozen = [
+        str(r["agent"]) for r in data["heartbeats"] if "needs restart" in r["health"]
     ]
-    if data.get("activity"):
-        acts = ", ".join(f"{r['produced']}: {r['n']}" for r in data["activity"])
-        rows_intro = (
-            f"<p>24 h production — {_e(acts)} (dead_letter ≥ 1 → look, §10)</p>"
-        )
+    if frozen:
+        frozen_cell = _pill("bad", "STALLED") + " " + _e(", ".join(frozen))
     else:
-        rows_intro = "<p class='quiet'>no production in the trailing 24 h</p>"
-    return rows_intro + _table(headers, rows)
+        frozen_cell = _pill("ok", "all agents fresh")
+    rows.append(
+        [
+            "<b>Agent health</b>",
+            frozen_cell,
+            "<span class='muted'>Two empty/failed results in a row freeze an "
+            "agent until the next successful run — that is the designed "
+            "safety brake, not a crash.</span>",
+        ]
+    )
+    prod_cell = (
+        _pill(
+            "ok",
+            f"{acts.get('briefs:market', 0)} + "
+            f"{acts.get('briefs:news', 0)} + {acts.get('briefs:sector', 0)}"
+            " briefs",
+        )
+        if acts
+        else _pill("info", "quiet")
+    )
+    rows.append(
+        [
+            "<b>Daily production</b>",
+            prod_cell,
+            "<span class='muted'>market / news / sector briefs written in the "
+            "last 24h"
+            + (
+                f". {dead} rejected draft"
+                + ("" if dead == 1 else "s")
+                + " parked as dead letters (schema rejects, no data lost)."
+                if dead
+                else "."
+            )
+            + f" Total {briefs_sum} briefs.</span>",
+        ]
+    )
+    return body_table(["Brake", "State", "What it means"], rows)
 
 
 def render_html(data: dict) -> str:
-    """Single-file HTML: inline CSS, 7 fixed cards, disclaimer footer."""
+    """Single-file HTML: the approved plain-language card page (8 cards)."""
     now = data["now"]
+    market_first = next(iter(data["market"]), None)
+    symbols_desc = (
+        str(market_first["symbol"]) + f" and {len(data['market']) - 1} more"
+        if len(data["market"]) > 1
+        else (str(market_first["symbol"]) if market_first else "the watchlist")
+    )
     cards = (
-        _card("card-loop", "Loop alive — process evidence", _card_loop(data)),
-        _card("card-mode", "Mode + LLM budget (digest 18)", _card_mode(data)),
-        _card("card-market", "Market panel (digest 12)", _card_market(data)),
+        _card("card-loop", "❤️ Is the system running?", _card_loop(data)),
+        _card("card-mode", "Mode details (digest 18)", _card_mode(data)),
+        _card("card-depot", "💰 Your depot", _card_depot(data)),
         _card(
-            "card-bias-drift", "Bias drift, 24 h (digest 13)", _card_bias_drift(data)
+            "card-market",
+            "🌡️ Watchlist mood (last 24 hours)",
+            _card_market(data),
         ),
-        _card("card-news", "News incl. drought (digest 14)", _card_news(data)),
+        _card("card-bias-drift", "Agent freshness (digest 16)", _card_bias_drift(data)),
+        _card("card-news", "📰 News highlights", _card_news(data)),
+        _card("card-sector", "🏭 Sector weather", _card_sector(data)),
         _card(
             "card-proposals",
-            "Proposals / depot / candidates " "(recipes 5, 6, 9, 10)",
-            _card_proposals(data),
-            full=True,
+            "🎯 Waiting for your decision",
+            _card_proposals_body(data),
         ),
-        _card(
-            "card-health", "Health + 24 h counts (digest 16, 17)", _card_health(data)
-        ),
+        _card("card-health", "🛡️ Safety brakes & health check", _card_health(data)),
     )
-    return (
-        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-        "<title>SemiFin digest</title><style>" + _DIGEST_CSS + "</style></head><body>"
-        # S17b: the published page must never miss the back-to-hub pill
-        # (same markup + BASE_CSS rule the proposal page bakes in)
-        '<a class="back-btn" href="index.html">← Back to Hub</a>'
-        "<h1>SemiFin digest</h1>"
-        f"<p class='meta'>generated {ts_local(now)} — "
-        "all timestamps local (Europe/Berlin), storage stays UTC (S20)"
-        "</p>"
-        f"<main class='grid'>{''.join(cards)}</main>"
-        "<footer id='digest-footer'>Proposals are proposals — never trades; the "
-        f"user alone executes (§5.3, §8.2). {_e(FOOTER_DISCLAIMER)}</footer>"
-        "</body></html>"
+    body = "\n".join(cards)
+    snapshot_local = ts_local(now.isoformat(timespec="seconds"))
+    shell = page_shell(
+        "SemiFin digest",
+        # approved header: emoji h1 + sub line; back-btn comes from page_shell
+        "<h1>📈 SemiFin Digest</h1><div class='sub'>"
+        + _e(weekday_date(now))
+        + " · snapshot taken "
+        + _e(snapshot_local)
+        + " · live data from the SemiFin state database</div>"
+        + body
+        + "<footer id='digest-footer'>⚠️ Everything here is <b>information "
+        "generated by an automated research assistant — not financial "
+        "advice</b>. Proposals are proposals — never trades; you decide "
+        "and trade at your own broker at your own risk.<br>Source: "
+        f"read-only pull of the SemiFin state database (watchlist leading "
+        f"with {symbols_desc}) · generated "
+        f"{_e(snapshot_local)}. "
+        f"{_e(FOOTER_DISCLAIMER)}</footer>",
+        css=_DIGEST_CSS,
     )
+    # approved file starts lowercase "<!doctype html>" (test-pinned); the
+    # shared shell emits uppercase — swap the casing on the digest page only
+    return shell.replace("<!DOCTYPE html>", "<!doctype html>", 1)
+
+
+def weekday_date(now: datetime) -> str:
+    """``Saturday, 26 December 2026`` display copy (approved header)."""
+    return now.strftime("%A, %d %B %Y")
 
 
 # --- CLI ----------------------------------------------------------------------

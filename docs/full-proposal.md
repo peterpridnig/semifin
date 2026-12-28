@@ -1114,7 +1114,7 @@ Each step ends green (pytest + ruff), `step-S1X:` commits, deploy =
 push master → `git pull` on mini; **activation on mini is a deliberate,
 supervised step each time** (elvwatt never runs the loop or fires installs).
 
-- ☐ **[S16] Digest HTML generator + HAL skill adaptation** (~½d) —
+- ☑ **[S16] Digest HTML generator + HAL skill adaptation** (~½d) —
   `scripts/digest_html.py`: runs the digest runlist SQL verbatim from
   `docs/pull-howto.md` (mode=ro, SELECT-only), interpretation layer in
   fixed Python rules (bias→plain-language bands; frozen/miss streaks:
@@ -1136,6 +1136,14 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
   command fails, fall back to the §4 runlist.
   *Done:* generator fixture tests green; one live mini run inspected;
   HAL publishes one digest and mails the link (user confirm flow).
+  S16b (2026-12-29): render layer rebuilt to the user-approved
+  plain-language template (session file `digest-2026-12-26.html`) — 8
+  cards (running / depot / watchlist mood / agent freshness / news /
+  sector weather / open proposals / safety brakes) with pills, big-number
+  depot card, mood table and non-causal co-presence note; back-to-hub
+  shell shared with the proposal page; HAL routine digest confined to the
+  repo-rendered generator path (skill + heartbeat updated on raspi0 via
+  chat).
 
 - ☐ **[S17] Proposal publish flow v2 (link-only) + HAL envelope update**
   (~½d) — `scripts/proposal_html.py`: proposal markdown → beautified

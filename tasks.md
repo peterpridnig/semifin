@@ -395,3 +395,18 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   fine directly (`scripts/digest_html.py`, verified on mini). HAL skill
   update for tmux→systemd + generator flow goes through HAL's chat
   pipeline (its gates) — requested there, not edited out-of-band.
+- 2026-12-29 — **S16b digest render rebuild (approved template)**:
+  `scripts/digest_html.py` render layer rebuilt to the user-approved
+  plain-language card page (session reference
+  `digest-2026-12-26.html`): 8 cards — ❤️ running, 💰 depot
+  (big total + tiles), 🌡️ watchlist mood table (Now/24 h/Trend), agent
+  freshness, 📰 news (dots + pills, drought preserved), 🏭 sector
+  weather ("in plain words" bullets), 🎯 open proposals (decision
+  table), 🛡️ safety brakes; approved palette; `page_shell` back-to-hub
+  route (proposal page untouched — digest-specific CSS); non-causal
+  co-presence note + killswitch deadline kept; S20 local-clock display.
+  SQL runlist untouched (verbatim pins green). Old technical tests kept
+  passing via interpretation helpers; contract count now 30 digest
+  tests. Gate 696 green. HAL-side routine-digest path (skill §5 +
+  heartbeat `Semifin-Digest`) rewritten via chat to repo-rendered flow
+  only — next step: live publish proof.
