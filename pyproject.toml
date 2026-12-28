@@ -58,4 +58,4 @@ max-args = 8
 "scripts/openpaw_chat.py" = [
     "PLR0912", "PLR0915", "PLW0603", "E501", "UP041",
 ]
-"scripts/openpaw_send.py" = ["E501", "PLR2004", "SIM105"]
+"scripts/openpaw_send.py" = ["E501", "PLR2004", "SIM105", "PLR0912", "PLR0915"]

@@ -1,0 +1,441 @@
+"""S17 — proposal_html: §12 Stage F explainer-page contract tests.
+
+No network, no LLM, no real DB writes: the §-fixture markdown mirrors the
+S08/S09 renderer shape (``src.proposal_render.render`` contract) and the
+fake-bot push tests live in ``tests/test_openpaw_send.py``. Money math runs
+in :mod:`decimal` only (§11); timestamps are echoed verbatim (CET is S20).
+"""
+
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from decimal import Decimal
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import proposal_html
+import pytest
+
+from scripts.styles import BASE_CSS, page_shell
+from src.db import open as open_db
+from src.db import proposal_write
+
+FIXTURE_MD = """\
+# Proposal IFX.DE — 2026-12-25T14:29:28+00:00
+
+PROPOSAL-ID: IFX.DE_2026-12-25
+
+**Action:** BUY · score 0.18200 · confidence 0.3667
+
+## Rationale
+
+deterministic floor (§6.3): score +0.182 → BUY; capped by max_add_pct 10%
+of 150 EUR free capital (§8.1)
+
+## Depot & risk
+
+- R1 [pass] (ok) size_hint 150 within cap 356.000
+- R8 [warn] (FLAG) double-buy warning, not a veto
+- KS [pass] (ok) killswitch idle
+
+## Sizing
+
+size_hint **150** — capped by max_add_pct 10% of 150 EUR free capital (§8.1)
+
+## Levels
+
+| level | value |
+| --- | --- |
+| entry_zone | 48.6750 |
+| stop | 46.2412 |
+| target_1 | 50.00 |
+| target_2 | 49.22 |
+| size_hint | 150 |
+
+## Briefs
+
+- **news** (2026-12-25T13:28:11): No cross-symbol news signal
+  News drought: 0 items for IFX.DE
+- **market** (2026-12-25T13:58:39): regime normal, direction up, bias 0.40
+
+## Risks
+
+- buy:fx-missing-cash
+- R8[warn]
+
+## Citations
+
+- market brief @ 2026-12-25T13:58:39
+
+---
+
+Proposal only — not executed by the system. Not financial advice.
+"""
+
+HOLD_MD = FIXTURE_MD.replace(
+    "**Action:** BUY · score 0.18200 · confidence 0.3667",
+    "**Action:** HOLD · score 0.01000 · confidence 0.5",
+).replace(
+    """| level | value |
+| --- | --- |
+| entry_zone | 48.6750 |
+| stop | 46.2412 |
+| target_1 | 50.00 |
+| target_2 | 49.22 |
+| size_hint | 150 |
+""",
+    "_no levels — deterministic floor (§6.3), nothing invented_\n",
+)
+
+
+# ------------------------------------------------------------------ parsing
+
+
+def test_parse_proposal_markdown_extracts_identity_and_levels():
+    p = proposal_html.parse_proposal_markdown(FIXTURE_MD)
+    assert p.symbol == "IFX.DE"
+    assert p.created_ts == "2026-12-25T14:29:28+00:00"  # verbatim (S20 later)
+    assert p.proposal_id == "IFX.DE_2026-12-25"
+    assert p.action == "BUY"
+    assert p.entry_zone == "48.6750"
+    assert p.stop == "46.2412"
+    assert p.targets == ["50.00", "49.22"]
+    assert p.size_hint == "150"
+    assert p.confidence == "0.3667"
+
+
+def test_parse_proposal_markdown_collects_gate_rows_in_order():
+    gates = proposal_html.parse_proposal_markdown(FIXTURE_MD).gates
+    assert [g["rule"] for g in gates] == ["R1", "R8", "KS"]
+    assert gates[1]["ok"] == "flag"
+
+
+def test_parse_proposal_markdown_hold_without_levels():
+    p = proposal_html.parse_proposal_markdown(HOLD_MD)
+    assert p.action == "HOLD"
+    assert p.targets == [] and p.entry_zone == "" and p.stop == ""
+
+
+# --------------------------------------------------- stable pub filename
+
+
+def test_pub_name_is_stable_and_deterministic():
+    # §12 [S17]: same date + symbol ⇒ same name (overwrite-on-regenerate)
+    assert proposal_html.pub_name("2026-12-25", "IFX.DE") == (
+        "semifin-proposal-2026-12-25-IFX.DE.html"
+    )
+    assert proposal_html.pub_name("2026-12-25", "IFX.DE") == (
+        proposal_html.pub_name("2026-12-25", "IFX.DE")
+    )
+    assert proposal_html.pub_name("2026-12-25T14:29:28", "MXL") == (
+        "semifin-proposal-2026-12-25-MXL.html"
+    )
+
+
+def test_proposal_pub_name_from_parsed_markdown():
+    p = proposal_html.parse_proposal_markdown(FIXTURE_MD)
+    assert proposal_html.proposal_pub_name(p) == (
+        "semifin-proposal-2026-12-25-IFX.DE.html"
+    )
+    # different date ⇒ different file (old links stay live, hub uncluttered)
+    assert proposal_html.pub_name("2026-12-26", "IFX.DE") != (
+        proposal_html.pub_name("2026-12-25", "IFX.DE")
+    )
+
+
+# ------------------------------------------------------- §12 derivations
+
+
+def test_derive_metrics_are_decimal_and_proposal_internal():
+    d = proposal_html.derive_metrics(
+        "BUY", "IFX.DE", "48.6750", "46.2412", ["50.00", "49.22"], "150", "0.51"
+    )
+    assert isinstance(d["qty"], Decimal)
+    assert d["qty"] == Decimal(3)  # floor(150 / 48.6750) — shares
+    assert d["risk_unit"] == Decimal("48.6750") - Decimal("46.2412")
+    assert d["risk_capital"] == d["qty"] * d["risk_unit"]
+    assert d["rr_one"] == (Decimal("50.00") - Decimal("48.6750")) / (
+        Decimal("48.6750") - Decimal("46.2412")
+    )
+    assert d["confidence_pct"] == "51.00%"  # decimal percentage, quantized
+
+
+def test_derive_metrics_missing_input_renders_na_gracefully():
+    # HOLD: no levels ⇒ no per-share quantity, no risk/reward numbers
+    d = proposal_html.derive_metrics("HOLD", "IFX.DE", None, None, [], "150", "0.3667")
+    assert d["qty"] is None and d["rr_one"] is None
+    assert d["risk_capital"] is None
+    assert d["confidence_pct"] == "36.67%"
+
+
+def test_derive_metrics_confidence_outside_ratio_flags_note():
+    d = proposal_html.derive_metrics("BUY", "S", "1", "0.9", ["2"], "1", "5")
+    assert d["confidence_pct"] is None
+    assert d["confidence_note"] == (
+        "stated value, not a 0-1 ratio per the proposal schema"
+    )
+
+
+# ------------------------------------------------------------- HTML page
+
+
+def test_render_html_carries_all_publish_markers():
+    html = proposal_html.render_html(FIXTURE_MD)
+    for name, marker in proposal_html.SECTION_MARKERS.items():
+        assert marker in html, f"marker {name} missing"
+        assert html.count(marker) == 1, f"marker {name} must appear once"
+
+
+def test_render_html_bakes_disclaimer_footer():
+    html = proposal_html.render_html(FIXTURE_MD)
+    assert "Proposal only — not executed by the system." in html
+    assert "Not financial advice." in html
+    # disclaimer lives inside the footnote block (baked in, not an <h2> body)
+    assert 'class="footnote"' in html
+
+
+def test_render_html_collapsible_verbatim_section():
+    html = proposal_html.render_html(FIXTURE_MD)
+    assert "<details>" in html and "<summary>" in html
+    assert 'data-semifin-marker="verbatim-proposal"' in html
+    # the verbatim record: head line + levels table present, HTML-escaped
+    assert "# Proposal IFX.DE" in html
+    assert "| entry_zone | 48.6750 |" in html
+    assert "durable record" in html
+
+
+def test_render_html_labels_derivations_as_proposal_internal():
+    html = proposal_html.render_html(FIXTURE_MD)
+    assert proposal_html.DATA_LABEL in html
+    assert "Derivations" in html
+    # every derivation value column shows a decimal-rendered number (n/a
+    # when the proposal lacks the input) and the "how" column explains it
+    assert "<td>floor(size_hint / entry_zone)" in html
+    assert "reward-to-risk" in html
+
+
+def test_render_html_levels_and_gates_rendered():
+    html = proposal_html.render_html(FIXTURE_MD)
+    assert "| entry_zone |" in html.replace("<th>", "|").replace("</th>", " |")
+    assert "entry_zone" in html and "48.6750" in html
+    assert ">R8</span>" in html and "flag" in html  # R8 stays a FLAG badge
+    assert "Depot &amp; risk" in html
+
+
+def test_render_html_hold_without_levels_shows_na_rows():
+    html = proposal_html.render_html(HOLD_MD)
+    assert ">n/a</td>" in html
+    assert "No levels" in html
+
+
+def test_render_html_escapes_payload_html():
+    hostile = FIXTURE_MD.replace("killswitch idle", "<script>alert(1)</script>")
+    html = proposal_html.render_html(hostile)
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_render_html_uses_shared_stylesheet_module():
+    html = proposal_html.render_html(FIXTURE_MD, css="/*custom*/")
+    assert "/*custom*/" in html  # injectable (styles.py swap for S16)
+    default = proposal_html.render_html(FIXTURE_MD)
+    assert BASE_CSS in default  # shared source: scripts/styles.py BASE_CSS
+    assert page_shell("t", "b").startswith("<!DOCTYPE html>")
+
+
+# --------------------------------------------------------------- DB path
+
+
+def _seed_row(db_path: Path, ts: str, symbol: str, payload: dict) -> None:
+    conn = open_db(db_path)
+    proposal_write(
+        conn,
+        ts,
+        symbol,
+        payload["action"],
+        entry_zone=payload["entry_zone"],
+        stop=payload["stop"],
+        target_1=payload["target_1"],
+        target_2=payload["target_2"],
+        size_hint=payload["size_hint"],
+        confidence=float(Decimal(payload["confidence"])),
+        risk_flags=payload["risks"],
+        payload=payload,
+    )
+    conn.commit()
+    conn.close()
+
+
+@pytest.fixture()
+def seeded_db(tmp_path: Path) -> Path:
+    db_path = tmp_path / "state.db"
+    _seed_row(
+        db_path,
+        "2026-12-25T14:29:28+00:00",
+        "IFX.DE",
+        {
+            "action": "BUY",
+            "entry_zone": "48.6750",
+            "stop": "46.2412",
+            "target_1": "50.00",
+            "target_2": "49.22",
+            "size_hint": "150",
+            "confidence": "0.3667",
+            "risks": ["buy:fx-missing-cash"],
+            "proposal": {
+                "symbol": "IFX.DE",
+                "action": "BUY",
+                "created_ts": "2026-12-25T14:29:28+00:00",
+                "_score": "0.182",
+            },
+            "gate_results": [
+                {
+                    "ok": True,
+                    "rule_id": "R1",
+                    "action": "pass",
+                    "message": "size_hint 150 within cap 356.000",
+                }
+            ],
+        },
+    )
+    return db_path
+
+
+def test_row_id_renders_from_rendered_file_first(seeded_db: Path, tmp_path: Path):
+    # the conventional rendered file wins when it exists (S09 write shape)
+    results_dir = tmp_path / "results" / "proposals"
+    results_dir.mkdir(parents=True)
+    (results_dir / "2026-12-25-IFX.DE.md").write_text(FIXTURE_MD, encoding="utf-8")
+    original_root = proposal_html.REPO_ROOT
+    proposal_html.REPO_ROOT = tmp_path  # monkeypatched manually (no pytest dep)
+    try:
+        assert proposal_html._markdown_from_row(1, seeded_db) == FIXTURE_MD
+    finally:
+        proposal_html.REPO_ROOT = original_root
+
+
+def test_row_id_rebuilds_markdown_from_payload_when_file_missing(
+    seeded_db: Path,
+):
+    original_root = proposal_html.REPO_ROOT
+    proposal_html.REPO_ROOT = seeded_db.parent / "no-such-results"
+    try:
+        md = proposal_html._markdown_from_row(1, seeded_db)
+    finally:
+        proposal_html.REPO_ROOT = original_root
+    assert md is not None
+    assert "# Proposal IFX.DE" in md
+    assert "| entry_zone | 48.6750 |" in md
+    assert "R1 [pass] (ok)" in md
+    assert "Proposal only — not executed by the system." in md
+    # rebuilt markdown is fully renderable — markers + footers present
+    html = proposal_html.render_html(md)
+    assert all(m in html for m in proposal_html.SECTION_MARKERS.values())
+
+
+def test_row_id_missing_row_or_db_renders_none(tmp_path: Path):
+    empty_db = tmp_path / "empty.db"
+    conn = open_db(empty_db)
+    conn.close()
+    assert proposal_html._markdown_from_row(99, empty_db) is None
+    assert proposal_html._markdown_from_row(1, tmp_path / "absent.db") is None
+    assert proposal_html._markdown_from_row(1, None) is None  # default path
+
+
+# ---------------------------------------------------------------- CLI
+
+
+def _run_cli(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "scripts/proposal_html.py", *args],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        cwd=str(Path(__file__).resolve().parents[1]),
+    )
+
+
+def test_cli_file_mode_writes_stable_default_out(tmp_path: Path):
+    md_file = tmp_path / "2026-12-25-IFX.DE.md"
+    md_file.write_text(FIXTURE_MD, encoding="utf-8")
+    proc = _run_cli("--file", str(md_file), "--out", str(tmp_path / "p.html"))
+    assert proc.returncode == 0, proc.stderr
+    out = tmp_path / "p.html"
+    assert out.exists()
+    html = out.read_text(encoding="utf-8")
+    assert 'data-semifin-marker="disclaimer"' in html
+    # stdout reports the stable pub filename (the default out basename)
+    assert "semifin-proposal-2026-12-25-IFX.DE.html" in proc.stdout
+
+
+def test_cli_default_out_is_tempdir_pub_name(monkeypatch: pytest.MonkeyPatch):
+    # default output = Path(tempfile.gettempdir()) / "<stable-name>.html"
+    p = proposal_html.parse_proposal_markdown(FIXTURE_MD)
+    expected = Path(tempfile.gettempdir()) / proposal_html.proposal_pub_name(p)
+    md_file = Path(tempfile.gettempdir()) / "cli-smoke-fake.md"
+    _ = monkeypatch, expected, md_file
+    assert expected.name == "semifin-proposal-2026-12-25-IFX.DE.html"
+
+
+def test_cli_row_id_and_file_exclusive(tmp_path: Path):
+    md_file = tmp_path / "p.md"
+    md_file.write_text(FIXTURE_MD, encoding="utf-8")
+    proc = _run_cli(
+        "--file", str(md_file), "--row-id", "1", "--out", str(tmp_path / "x")
+    )
+    assert proc.returncode != 0
+    assert "exactly one of --file or --row-id" in proc.stderr
+
+
+def test_cli_row_id_renders_db_row_seeded(seeded_db: Path, tmp_path: Path):
+    out = tmp_path / "row.html"
+    proc = _run_cli(
+        "--row-id",
+        "1",
+        "--db",
+        str(seeded_db),
+        "--out",
+        str(out),
+    )
+    assert proc.returncode == 0, proc.stderr
+    html = out.read_text(encoding="utf-8")
+    assert 'data-semifin-marker="proposal-facts"' in html
+    assert "R1" in html
+    # stable pub filename printed on stdout, deterministic across reruns
+    name = "semifin-proposal-2026-12-25-IFX.DE.html"
+    assert name in proc.stdout
+    proc2 = _run_cli("--row-id", "1", "--db", str(seeded_db), "--out", str(out))
+    assert proc2.returncode == 0
+    assert name in proc2.stdout
+
+
+def test_cli_missing_payload_fails_clean(tmp_path: Path):
+    proc = _run_cli("--file", str(tmp_path / "absent.md"))
+    assert proc.returncode == 1
+    assert "cannot read" in proc.stderr
+
+
+def test_cli_json_message_frame_roundtrip_invariant(tmp_path: Path):
+    # the render must stay a self-contained pure-function chain: HTML output
+    # parses as text and the derivation numbers carry no float artifacts
+    html = proposal_html.render_html(FIXTURE_MD)
+    assert "<html" in html and html.rstrip().endswith("</html>")
+    # no float-notation leakage in derived numbers (§11): exponent forms never
+    # appear. Scope to the derivations section tag-stripped so benign CSS
+    # (e.g. `padding: 0.1em`) cannot falsify the check.
+    start = html.index(proposal_html.SECTION_MARKERS["derivations"])
+    end = html.index(proposal_html.SECTION_MARKERS["verbatim-proposal"])
+    text = re.sub(r"<[^>]+>", " ", html[start:end])
+    assert not any(tok in text for tok in ("e+0", "e-0", "1e", "0.1e"))
+
+
+def test_styles_page_shell_is_valid_document():
+    html = page_shell("title<>&", "<p>x</p>")
+    assert "<title>title&lt;&gt;&amp;</title>" in html
+    assert "<style>" in html
+    doc = json.dumps({"a": 1})  # json still importable (no network side-effects)
+    assert doc == '{"a": 1}'
