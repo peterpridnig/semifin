@@ -123,15 +123,17 @@ _DEFAULTS: Final[dict[str, str | int]] = {
     "capital_pct": "0.02",
 }
 
-_PCT_KEYS: Final[frozenset[str]] = frozenset({
-    "r1_max_proposal_pct",
-    "r2_max_symbol_pct",
-    "r4_stop_min_pct",
-    "r4_stop_max_pct",
-    "r7_off_hours_factor",
-    "killswitch_drawdown_pct",
-    "capital_pct",
-})
+_PCT_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "r1_max_proposal_pct",
+        "r2_max_symbol_pct",
+        "r4_stop_min_pct",
+        "r4_stop_max_pct",
+        "r7_off_hours_factor",
+        "killswitch_drawdown_pct",
+        "capital_pct",
+    }
+)
 
 _INT_KEYS: Final[frozenset[str]] = frozenset(_LOOSENABLE_KEYS) - _PCT_KEYS
 
@@ -285,8 +287,7 @@ def _cfg_str(raw: dict[str, Any], key: str, default: str) -> str:
     value = raw.get(key, default)
     if not isinstance(value, str) or not value.strip():
         raise ValueError(
-            f"risk.yaml: {key}={value!r} must be a quoted string (e.g."
-            f' "{default}")'
+            f"risk.yaml: {key}={value!r} must be a quoted string (e.g." f' "{default}")'
         )
     return value.strip()
 
@@ -381,8 +382,9 @@ def _position_value(depot: DepotState, symbol: str) -> Decimal:
 # --------------------------------------------------------------------------- #
 
 
-def _safe_query(conn: sqlite3.Connection | None, sql: str,
-                params: tuple = ()) -> list | None:
+def _safe_query(
+    conn: sqlite3.Connection | None, sql: str, params: tuple = ()
+) -> list | None:
     """A SELECT that degrades to None on sqlite errors (missing table etc.)."""
     if conn is None:
         return None
@@ -439,8 +441,9 @@ def _stored_reference(conn: sqlite3.Connection | None) -> Decimal | None:
 def _get_killswitch_until(conn: sqlite3.Connection | None) -> str | None:
     if conn is None:
         return None
-    rows = _safe_query(conn, "SELECT value FROM kv WHERE key = ?",
-                       (KILL_SWITCH_UNTIL_KEY,))
+    rows = _safe_query(
+        conn, "SELECT value FROM kv WHERE key = ?", (KILL_SWITCH_UNTIL_KEY,)
+    )
     if not rows:
         return None
     value = str(rows[0]["value"])
@@ -686,7 +689,9 @@ def _rule_r1(
     rid = "R1"
     if _action_str(proposal_like) != "BUY":  # §8.1: R1 caps buys — SELL/HOLD
         return GateResult(  # sizing derives from exit size, not this cap
-            True, rid, ACTION_PASS,
+            True,
+            rid,
+            ACTION_PASS,
             f"not a BUY — §8.1 exposure cap not applied"
             f" ({_symbol_str(proposal_like)})",
         )
@@ -705,23 +710,30 @@ def _rule_r1(
         implied = _free_capital(depot) * floor
         if implied <= limit:
             return GateResult(
-                True, rid, ACTION_PASS,
-                f"no size_hint — capital_pct floor {implied} within cap"
-                f" {limit}",
+                True,
+                rid,
+                ACTION_PASS,
+                f"no size_hint — capital_pct floor {implied} within cap" f" {limit}",
             )
         return GateResult(
-            False, rid, ACTION_TRIM,
+            False,
+            rid,
+            ACTION_TRIM,
             f"capital_pct floor {implied} exceeds cap {limit} (basis {free})"
             f" — trim to {limit}",
         )
     if size <= limit:
         return GateResult(
-            True, rid, ACTION_PASS,
+            True,
+            rid,
+            ACTION_PASS,
             f"size_hint {size} within cap {limit}"
             f" ({cap * 100}% of §8.1 basis {free} = cash + position MV)",
         )
     return GateResult(
-        False, rid, ACTION_TRIM,
+        False,
+        rid,
+        ACTION_TRIM,
         f"size_hint {size} exceeds cap {limit} ({cap * 100}% of §8.1 basis"
         f" {free} = cash + position MV) — trim to {limit}",
     )
@@ -745,12 +757,16 @@ def _rule_r2(
     share = (current / equity) if equity > 0 else Decimal("1")
     if share >= cap:
         return GateResult(
-            False, rid, ACTION_VETO,
+            False,
+            rid,
+            ACTION_VETO,
             f"{symbol} exposure {current} = {share * 100}% of equity"
             f" {equity} ≥ cap {cap * 100}% — BUY→HOLD conversion (§8.1)",
         )
     return GateResult(
-        True, rid, ACTION_PASS,
+        True,
+        rid,
+        ACTION_PASS,
         f"{symbol} exposure {share * 100}% of equity below cap {cap * 100}%",
     )
 
@@ -759,7 +775,9 @@ def _rule_r2(
 
 
 def _rule_r3(
-    is_buy: bool, symbol: str, conn: sqlite3.Connection | None,
+    is_buy: bool,
+    symbol: str,
+    conn: sqlite3.Connection | None,
     risk_cfg: dict[str, Any],
 ) -> GateResult:
     rid = "R3"
@@ -768,17 +786,23 @@ def _rule_r3(
     mine = [r for r in rows if _normalize_symbol(str(r["symbol"])) == symbol]
     if mine:  # a newer non-HOLD for the same symbol auto-supersedes (§8.2)
         return GateResult(
-            True, rid, ACTION_PASS,
+            True,
+            rid,
+            ACTION_PASS,
             f"open non-HOLD proposal exists for {symbol} — auto-supersede"
             f" ({len(rows)}/{cap} open)",
         )
     if len(rows) >= cap:
         return GateResult(
-            False, rid, ACTION_VETO,
+            False,
+            rid,
+            ACTION_VETO,
             f"{len(rows)} open non-HOLD proposals ≥ cap {cap} — veto",
         )
     return GateResult(
-        True, rid, ACTION_PASS,
+        True,
+        rid,
+        ACTION_PASS,
         f"{len(rows)} open non-HOLD proposals below cap {cap}",
     )
 
@@ -787,8 +811,11 @@ def _rule_r3(
 
 
 def _rule_r3b(
-    is_buy: bool, symbol: str, conn: sqlite3.Connection | None,
-    risk_cfg: dict[str, Any], now: DateTime,
+    is_buy: bool,
+    symbol: str,
+    conn: sqlite3.Connection | None,
+    risk_cfg: dict[str, Any],
+    now: DateTime,
 ) -> GateResult:
     rid = "R3b"
     cap = _cfg_int(risk_cfg, "r3b_max_new_per_day")
@@ -800,12 +827,16 @@ def _rule_r3b(
         # §8.2: excess renders as HOLD-with-flag, never dropped — the caller
         # applies the conversion; the gate only signals the rule outcome.
         return GateResult(
-            False, rid, ACTION_VETO,
+            False,
+            rid,
+            ACTION_VETO,
             f"{n_today} new non-HOLD proposals today ≥ cap {cap}"
             f" — render as HOLD-with-flag (R3b overflow, not dropped)",
         )
     return GateResult(
-        True, rid, ACTION_PASS,
+        True,
+        rid,
+        ACTION_PASS,
         f"{n_today} new non-HOLD proposals today below cap {cap}",
     )
 
@@ -824,7 +855,9 @@ def _rule_r4(
     if entry is None or stop is None:
         missing = "entry_zone" if entry is None else "stop"
         return GateResult(
-            False, rid, ACTION_VETO,
+            False,
+            rid,
+            ACTION_VETO,
             f"BUY requires a mandatory {missing} (R4) — missing/unparseable:"
             f" veto (a level the LLM invents never reaches the user)",
         )
@@ -834,16 +867,22 @@ def _rule_r4(
     ceil = entry + entry * ceil_pct
     if stop < floor:
         return GateResult(
-            False, rid, ACTION_VETO,
+            False,
+            rid,
+            ACTION_VETO,
             f"stop {stop} below entry −{abs(floor_pct) * 100}% ({floor}) — veto",
         )
     if stop > ceil:
         return GateResult(
-            False, rid, ACTION_VETO,
+            False,
+            rid,
+            ACTION_VETO,
             f"stop {stop} above entry +{ceil_pct * 100}% ({ceil}) — veto",
         )
     return GateResult(
-        True, rid, ACTION_PASS,
+        True,
+        rid,
+        ACTION_PASS,
         f"stop {stop} within [{floor}, {ceil}] around entry {entry}",
     )
 
@@ -852,28 +891,32 @@ def _rule_r4(
 
 
 def _rule_r5(
-    conn: sqlite3.Connection | None, symbol: str,
-    risk_cfg: dict[str, Any], now: DateTime,
+    conn: sqlite3.Connection | None,
+    symbol: str,
+    risk_cfg: dict[str, Any],
+    now: DateTime,
 ) -> GateResult:
     rid = "R5"
     sym = _normalize_symbol(str(symbol))
     raw = _cooldown_until(conn, sym)
     if raw is None:
-        return GateResult(
-            True, rid, ACTION_PASS, f"no active cooldown row for {sym}"
-        )
+        return GateResult(True, rid, ACTION_PASS, f"no active cooldown row for {sym}")
     until_ts = _parse_ts_any(raw)
     hours = _cfg_int(risk_cfg, "r5_cooldown_hours")
     if until_ts is not None and now < until_ts:
         remaining_h = Decimal(str((until_ts - now).total_seconds())) / Decimal("3600")
         return GateResult(
-            False, rid, ACTION_VETO,
+            False,
+            rid,
+            ACTION_VETO,
             f"de-risk cooldown for {sym} active until {raw}"
             f" ({remaining_h.quantize(Decimal('0.1'))}h left, {hours}h rule)"
             f" — HOLD forced for the next proposal",
         )
     return GateResult(
-        True, rid, ACTION_PASS,
+        True,
+        rid,
+        ACTION_PASS,
         f"cooldown elapsed for {sym} (window was {raw}, {hours}h rule)",
     )
 
@@ -882,14 +925,17 @@ def _rule_r5(
 
 
 def _rule_r6(
-    is_buy: bool, is_sell: bool, symbol: str, conn: sqlite3.Connection | None,
-    risk_cfg: dict[str, Any], now: DateTime, events: list[dict] | None,
+    is_buy: bool,
+    is_sell: bool,
+    symbol: str,
+    conn: sqlite3.Connection | None,
+    risk_cfg: dict[str, Any],
+    now: DateTime,
+    events: list[dict] | None,
 ) -> GateResult:
     rid = "R6"
     if not (is_buy or is_sell):
-        return GateResult(
-            True, rid, ACTION_PASS, "not a BUY/SELL — blackout moot"
-        )
+        return GateResult(True, rid, ACTION_PASS, "not a BUY/SELL — blackout moot")
     all_events = _merged_events(conn, events)
     earnings_buffer = timedelta(hours=_cfg_int(risk_cfg, "r6_earnings_buffer_hours"))
     macro_window = timedelta(minutes=_cfg_int(risk_cfg, "r6_macro_window_minutes"))
@@ -915,20 +961,26 @@ def _rule_r7(
     factor = _require(risk_cfg, "r7_off_hours_factor")
     if not _in_off_hours(now, start, end):
         return GateResult(
-            True, rid, ACTION_PASS,
+            True,
+            rid,
+            ACTION_PASS,
             f"inside regular hours ({now.isoformat()}; off-hours"
             f" {start}–{end} CET)",
         )
     size = parse_level(_field(proposal_like, "size_hint"))
     if size is None:
         return GateResult(
-            False, rid, ACTION_TRIM,
+            False,
+            rid,
+            ACTION_TRIM,
             f"off-hours window {start}–{end} CET — caller sizes at ×{factor}"
             f" (no size_hint to cut)",
         )
     cut = size * factor
     return GateResult(
-        False, rid, ACTION_TRIM,
+        False,
+        rid,
+        ACTION_TRIM,
         f"off-hours window {start}–{end} CET — size_hint {size} × {factor} = {cut}",
     )
 
@@ -937,19 +989,17 @@ def _rule_r7(
 
 
 def _rule_r8(
-    proposal_like: object, symbol: str, depot: DepotState,
+    proposal_like: object,
+    symbol: str,
+    depot: DepotState,
     risk_cfg: dict[str, Any],
 ) -> GateResult:
     rid = "R8"
     if _action_str(proposal_like) != "BUY":
-        return GateResult(
-            True, rid, ACTION_PASS, "not a BUY — no double-buy concern"
-        )
+        return GateResult(True, rid, ACTION_PASS, "not a BUY — no double-buy concern")
     pos = depot.position(symbol)
     if pos is None:
-        return GateResult(
-            True, rid, ACTION_PASS, f"no existing {symbol} position"
-        )
+        return GateResult(True, rid, ACTION_PASS, f"no existing {symbol} position")
     size = parse_level(_field(proposal_like, "size_hint"))
     equity = _equity(depot)
     # Boundary: warning fires strictly above the configured cap (`>` not
@@ -959,13 +1009,17 @@ def _rule_r8(
     share = (add_value / equity) if equity > 0 else Decimal("1")
     if share > add_cap_pct:
         return GateResult(
-            False, rid, ACTION_WARN,
+            False,
+            rid,
+            ACTION_WARN,
             f"existing {pos.qty} @ {pos.avg_price} plus proposed add reaches"
             f" {share * 100}% of equity (>{add_cap_pct * 100}%)"
             " — double-buy warning, not a veto",
         )
     return GateResult(
-        True, rid, ACTION_PASS,
+        True,
+        rid,
+        ACTION_PASS,
         f"post-BUY {symbol} share {share * 100}% of equity within add caps"
         f" ({add_cap_pct * 100}%)",
     )
@@ -975,8 +1029,11 @@ def _rule_r8(
 
 
 def _rule_killswitch(
-    is_buy: bool, conn: sqlite3.Connection | None, risk_cfg: dict[str, Any],
-    depot: DepotState, now: DateTime,
+    is_buy: bool,
+    conn: sqlite3.Connection | None,
+    risk_cfg: dict[str, Any],
+    depot: DepotState,
+    now: DateTime,
 ) -> GateResult:
     rid = "KS"
     # An existing kv pause window vetoes BUYs until its expiry (§8.2); SELL
@@ -986,7 +1043,9 @@ def _rule_killswitch(
         until = _parse_ts_any(raw)
         if until is not None and now < until:
             return GateResult(
-                False, rid, ACTION_VETO,
+                False,
+                rid,
+                ACTION_VETO,
                 f"killswitch pause active until {raw} — BUY vetoed (§8.2)",
             )
     if not is_buy:
@@ -998,21 +1057,27 @@ def _rule_killswitch(
     reference = _stored_reference(conn)
     if reference is None or reference == 0:
         return GateResult(
-            True, rid, ACTION_PASS,
+            True,
+            rid,
+            ACTION_PASS,
             "no stored depot_snapshot reference — killswitch idle",
         )
     current = _equity(depot)
     drawdown = (current - reference) / reference
     if drawdown > threshold:  # above (e.g. > −5%): not in pause territory
         return GateResult(
-            True, rid, ACTION_PASS,
+            True,
+            rid,
+            ACTION_PASS,
             f"drawdown vs reference {reference} = {drawdown * 100}% above"
             f" threshold {threshold * 100}%",
         )
     until = (now + timedelta(hours=pause_hours)).isoformat()
     _set_killswitch_until(conn, until)
     return GateResult(
-        False, rid, ACTION_VETO,
+        False,
+        rid,
+        ACTION_VETO,
         f"drawdown vs reference {reference} = {drawdown * 100}% ≤ threshold"
         f" {threshold * 100}% — BUYs paused until {until} (SELL stays allowed)",
     )

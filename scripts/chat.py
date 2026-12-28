@@ -48,6 +48,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from skills.semifin import (
+    brief_client,
     config,
     depot_client,
     market_client,
@@ -112,7 +113,7 @@ When you need data, reply with ONE line of exactly this form and stop:
 TOOL_CALL name {"arg": "value"}
 Only these tools exist: list_watchlist, get_quote, get_history,
 get_fx_rate, get_profile, fetch_news, fetch_sector_news, list_feeds,
-depot_context, depot_summary, screen_candidates. Never invent tool
+depot_context, depot_summary, screen_candidates, read_brief. Never invent tool
 results or price/level figures; wait for the returned payload and
 answer only from it. get_history returns the 720 most recent bars from
 the local store, OLDEST FIRST; the first bar is the oldest date, not the
@@ -139,6 +140,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "depot_context",
         "depot_summary",
         "screen_candidates",
+        "read_brief",
     }
 )
 
@@ -362,6 +364,7 @@ def build_registry(cfg: Any, conn: Any) -> Executor:
         ("depot_context", partial(depot_client.depot_context, conn)),
         ("depot_summary", partial(depot_client.depot_summary, conn)),
         ("screen_candidates", partial(screener.screen_candidates, cfg)),
+        ("read_brief", partial(brief_client.read_brief, conn)),
     )
     for name, fn in specs:
         assert name in READ_ONLY_TOOLS, f"{name} missing from whitelist"

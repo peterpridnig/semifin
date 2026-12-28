@@ -109,6 +109,11 @@ def _utc_now() -> datetime:
 
 _CLOCK: Callable[[], datetime] = _utc_now
 
+# cached audit writer for _timed (invalidated when LOG_PATH/_CLOCK changes;
+# ToolCallLogger is imported above — see _timed)
+_LOGGER: ToolCallLogger | None = None
+_LOGGER_KEY: tuple[Path, int] | None = None
+
 
 def set_log_path(path: Path) -> None:
     """Point the module audit log at ``path`` (tests: tmp_path)."""
@@ -598,9 +603,17 @@ def _timed(tool: str, args: dict[str, Any], fn: Callable[[], Any]) -> Any:
 
     Mirrors ``market_client._timed`` (S05) but with the screener's own
     ``LOG_PATH``/``_CLOCK`` so the two modules inject their paths
-    independently in tests. ``args`` is secrets-free (§11).
+    independently in tests. ``args`` is secrets-free (§11). The writer is
+    cached per (LOG_PATH, _CLOCK) pair — a new fd only opens when the path
+    or clock changes, not on every call (B2 nit: an fd per call is pure
+    overhead).
     """
-    logger = ToolCallLogger(LOG_PATH, _CLOCK)
+    global _LOGGER, _LOGGER_KEY  # noqa: PLW0603 — module-injectable, test-only
+    key = (LOG_PATH, id(_CLOCK))
+    if _LOGGER is None or key != _LOGGER_KEY:
+        _LOGGER = ToolCallLogger(LOG_PATH, _CLOCK)
+        _LOGGER_KEY = key
+    logger = _LOGGER
     t0 = _PERF()
     ok = True
     try:

@@ -77,6 +77,11 @@ def _utc_now() -> datetime:
 
 _CLOCK: Callable[[], datetime] = _utc_now
 
+# cached audit writer for _timed (invalidated when LOG_PATH/_CLOCK changes;
+# classes are referenced only inside _timed, which runs long after import)
+_LOGGER: Any = None
+_LOGGER_KEY: tuple[Path, int] | None = None
+
 
 def set_log_path(path: Path) -> None:
     """Point the module audit log at ``path`` (tests: tmp_path)."""
@@ -245,8 +250,18 @@ _YF_SOCKET_TIMEOUT_S = 30
 
 
 def _timed(tool: str, args: dict[str, Any], fn: Callable[[], Any]) -> Any:
-    """Run ``fn`` under the audit wrapper — one JSONL line, pass or fail."""
-    logger = ToolCallLogger(LOG_PATH, _CLOCK)
+    """Run ``fn`` under the audit wrapper — one JSONL line, pass or fail.
+
+    The writer is cached per (LOG_PATH, _CLOCK) pair: a new fd is opened
+    only when the path or clock changes (tests inject both), not on every
+    call (B2 nit: an fd per tool call is pure overhead).
+    """
+    global _LOGGER, _LOGGER_KEY  # noqa: PLW0603 — module-injectable, test-only
+    key = (LOG_PATH, id(_CLOCK))
+    if _LOGGER is None or key != _LOGGER_KEY:
+        _LOGGER = ToolCallLogger(LOG_PATH, _CLOCK)
+        _LOGGER_KEY = key
+    logger = _LOGGER
     t0 = _PERF()
     ok = True
     try:

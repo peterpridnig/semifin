@@ -36,7 +36,7 @@ from skills.semifin import screener
 from skills.semifin.config import WatchlistConfig, load_watchlist_config
 from skills.semifin.market_client import get_history, list_watchlist
 from skills.semifin.news_client import fetch_sector_news
-from src.agent import BaseAgent, BudgetCutError
+from src.agent import BaseAgent
 from src.db import (
     candidate_write,
     kv_get,
@@ -454,8 +454,6 @@ async def run_brief_async(agent: BaseAgent, prompt: JsonDict) -> ScoutOutput:
     for attempt in range(max(1, agent.max_hops)):
         try:
             return await agent._ahop(prompt)
-        except BudgetCutError:
-            raise
         except ValidationError:
             consecutive_rejects = attempt + 1
             if consecutive_rejects >= _MAX_SCHEMA_REJECTS:

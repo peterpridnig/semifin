@@ -35,17 +35,24 @@ from pydantic import ValidationError
 from skills.semifin.config import WatchlistConfig, load_watchlist_config
 from skills.semifin.market_client import get_fx_rate, get_history, list_watchlist
 from skills.semifin.news_client import fetch_sector_news
-from src.agent import BaseAgent, BudgetCutError
+from src.agent import BaseAgent
 from src.db import brief_write
 from src.schemas import SectorBrief
 
 JsonDict = dict[str, Any]
 Clock = Callable[[], datetime]
 
-#: §6.2: SECTOR is a tier-B agent — flash model, one hop per run.
+#: §6.2 fallback when the config's ``models:`` block has no sector entry.
 SECTOR_MODEL = "glm-5.3-flash:cloud"
 SECTOR_TIER = "B"
 SECTOR_KIND = "sector"
+
+
+def _model_for(cfg: WatchlistConfig) -> str:
+    """Model from the config's ``models:`` tiers (§6.2), else the fallback."""
+    models = getattr(cfg, "models", None)
+    model = models.tierB.get("sector") if models is not None else None
+    return model if model else SECTOR_MODEL
 
 
 def sector_tools(
@@ -108,17 +115,22 @@ def _clean_item(item: JsonDict) -> JsonDict:
 def _clean_fx(rows: list[JsonDict]) -> list[JsonDict]:
     """String-only view of fx rows shaped by run().
 
-    Each run() row is already ``{currency, pair, rate}`` strings; this copy
-    keeps the prompt builder total over any upstream reshaping.
+    Each run() row is ``{currency, pair, rate | error}`` strings (rate or a
+    structured error, never a silent empty rate); this copy keeps the
+    prompt builder total over any upstream reshaping.
     """
-    return [
-        {
+    out: list[JsonDict] = []
+    for row in rows:
+        entry = {
             "currency": str(row.get("currency", "")),
             "pair": str(row.get("pair", "")),
-            "rate": str(row.get("rate", "")),
         }
-        for row in rows
-    ]
+        if "rate" in row:
+            entry["rate"] = str(row["rate"])
+        elif "error" in row:
+            entry["error"] = str(row["error"])
+        out.append(entry)
+    return out
 
 
 def sector_prompt(
@@ -154,7 +166,9 @@ def sector_prompt(
             "a DECIMAL STRING in quotes between 0 and 1, correlation_flags "
             "(array), fx_impact as a map currency → DECIMAL STRING in [-1, "
             "+1] (e.g. {\"USD\": \"-0.30\"}), calendar_risks (array). Use "
-            "only data present in the histories and news items."
+            "only data present in the histories and news items. An fx row "
+            "carrying an \"error\" instead of \"rate\" yields no fx_impact "
+            "entry for that currency."
         ),
     }
 
@@ -186,7 +200,7 @@ class SectorAnalyst:
         self.agent = BaseAgent(
             name=agent_name,
             kind=SECTOR_KIND,
-            model=SECTOR_MODEL,
+            model=_model_for(cfg),
             tier=SECTOR_TIER,
             schema=SectorBrief,
             tools=sector_tools(cfg, conn),
@@ -279,13 +293,17 @@ class SectorAnalyst:
         rows: list[JsonDict] = []
         for ccy, pair in sorted(self._fx_pairs.items()):
             quote = self.fx(pair)
-            rows.append(
-                {
-                    "currency": str(ccy),
-                    "pair": str(quote.get("pair", pair)),
-                    "rate": str(quote.get("rate", "")) if "rate" in quote else "",
-                }
-            )
+            row: JsonDict = {
+                "currency": str(ccy),
+                "pair": str(quote.get("pair", pair)),
+            }
+            if "rate" in quote:
+                row["rate"] = str(quote["rate"])
+            elif "error" in quote:
+                # structured error row (§4.3): the LLM sees *why* the rate is
+                # absent instead of a silently-empty rate string
+                row["error"] = str(quote["error"])
+            rows.append(row)
         return rows
 
     def _now_iso(self) -> str:
@@ -311,8 +329,6 @@ async def run_brief_async(agent: BaseAgent, prompt: JsonDict) -> SectorBrief:
     for attempt in range(max(1, agent.max_hops)):
         try:
             return await agent._ahop(prompt)
-        except BudgetCutError:
-            raise
         except ValidationError:
             consecutive_rejects = attempt + 1
             if consecutive_rejects >= _MAX_SCHEMA_REJECTS:

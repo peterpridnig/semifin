@@ -26,9 +26,10 @@ import skills.semifin.market_client as mc
 import skills.semifin.news_client as nc
 from skills.semifin.config import load_watchlist_config, normalize_symbol
 from src import budget
-from src.agent import BudgetCutError
+from src.agent import BudgetCutError, JsonDict
 from src.agents.sector_analyst import (
     SECTOR_KIND,
+    SECTOR_MODEL,
     SectorAnalyst,
     run_brief_async,
     sector_prompt,
@@ -381,3 +382,57 @@ def test_sector_prompt_items_are_decimal_free() -> None:
     assert payload["fx_rates"][0]["rate"] == "1.12"
     for item in payload["sector_news"]:
         assert all(isinstance(v, str) for v in item.values())
+
+
+# --- B2 nits: fx error rows + config-driven model ids ------------------------
+
+
+def test_sector_prompt_fx_error_row_survives_clean() -> None:
+    """An fx error row crosses as {currency, pair, error} — no empty rate."""
+    prompt = sector_prompt(
+        {},
+        [dict(currency="USD", pair="EURUSD=X", error="no fx rate")],
+        [],
+        BASE.isoformat(),
+    )
+    row = prompt["fx_rates"][0]
+    assert row["error"] == "no fx rate"
+    assert "rate" not in row
+    assert 'fx row carrying an "error"' in prompt["task"]
+
+
+@pytest.mark.asyncio
+async def test_fetch_fx_structured_error_row(conn: sqlite3.Connection) -> None:
+    """_fetch_fx surfaces get_fx_rate's error payload, not an empty rate."""
+    cfg = load_watchlist_config(CONFIG)
+    analyst = SectorAnalyst(cfg, conn, llm=FakeLLM(), clock=fake_clock())
+
+    def broken_fx(pair: str) -> JsonDict:
+        return {"pair": pair, "error": "no fx rate"}
+
+    analyst.fx = broken_fx  # type: ignore[method-assign]
+    rows = analyst._fetch_fx()
+    assert rows == [
+        {"currency": "CHF", "pair": "EURCHF=X", "error": "no fx rate"},
+        {"currency": "USD", "pair": "EURUSD=X", "error": "no fx rate"},
+    ]
+
+
+def test_model_from_config_tiers(cfg: Any, conn: sqlite3.Connection) -> None:
+    """models.tierB['sector'] wins over the pinned SECTOR_MODEL fallback."""
+    analyst = SectorAnalyst(cfg, conn, llm=FakeLLM([{"reply": GOOD_BRIEF}]))
+    assert analyst.agent.model == "glm-5.3-flash:cloud"  # config tierB entry
+    assert SECTOR_MODEL == "glm-5.3-flash:cloud"  # fallback stays in sync
+
+
+def test_model_falls_back_without_models_block(conn: sqlite3.Connection) -> None:
+    """A cfg without a models: block falls back to the pinned default."""
+
+    class _NoModels:
+        fx = None
+
+    naked = _NoModels()
+    naked.symbols = []
+    naked.sector = type("S", (), {"index_proxies": [], "feeds": []})()
+    analyst = SectorAnalyst(naked, conn, llm=FakeLLM())  # type: ignore[arg-type]
+    assert analyst.agent.model == SECTOR_MODEL

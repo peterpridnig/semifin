@@ -21,6 +21,7 @@ from skills.semifin.config import load_watchlist_config
 from src import budget
 from src.agent import BudgetCutError
 from src.agents.news_analyst import (
+    NEWS_MODEL,
     NewsAnalyst,
     news_prompt,
     news_tools,
@@ -260,3 +261,26 @@ def test_news_tools_binds_registry_keys(cfg: Any, conn: sqlite3.Connection) -> N
     tools = news_tools(cfg, conn)
     assert set(tools) == {"fetch_news", "fetch_sector_news", "list_feeds"}
     assert all(callable(t) for t in tools.values())
+
+
+# --- B2 nit: model id comes from the config tiers (fallback stays pinned) ----
+
+
+def test_model_from_config_tiers(cfg: Any, conn: sqlite3.Connection) -> None:
+    """models.tierA['news'] wins over the pinned NEWS_MODEL fallback."""
+    analyst = NewsAnalyst(cfg, conn, llm=FakeLLM([{"reply": GOOD_BRIEF}]))
+    assert analyst.agent.model == "glm-5.3:cloud"  # config tierA entry
+    assert NEWS_MODEL == "glm-5.3:cloud"  # fallback stays in sync
+
+
+def test_model_falls_back_without_models_block(conn: sqlite3.Connection) -> None:
+    """A cfg without a models: block falls back to the pinned default."""
+
+    class _NoModels:
+        pass
+
+    naked = _NoModels()
+    for attr in ("symbols",):
+        setattr(naked, attr, [])
+    analyst = NewsAnalyst(naked, conn, llm=FakeLLM())  # type: ignore[arg-type]
+    assert analyst.agent.model == NEWS_MODEL

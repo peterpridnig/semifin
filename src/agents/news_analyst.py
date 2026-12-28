@@ -23,17 +23,24 @@ from pydantic import ValidationError
 
 from skills.semifin.config import WatchlistConfig, load_watchlist_config
 from skills.semifin.news_client import fetch_news, fetch_sector_news, list_feeds
-from src.agent import BaseAgent, BudgetCutError
+from src.agent import BaseAgent
 from src.db import brief_write
 from src.schemas import NewsBrief
 
 JsonDict = dict[str, Any]
 Clock = Callable[[], datetime]
 
-#: §6.2: NEWS is a tier-A agent — strongest model, one hop per run.
+#: §6.2 fallback when the config's ``models:`` block has no news entry.
 NEWS_MODEL = "glm-5.3:cloud"
 NEWS_TIER = "A"
 NEWS_KIND = "news"
+
+
+def _model_for(cfg: WatchlistConfig) -> str:
+    """Model from the config's ``models:`` tiers (§6.2), else the fallback."""
+    models = getattr(cfg, "models", None)
+    model = models.tierA.get("news") if models is not None else None
+    return model if model else NEWS_MODEL
 
 
 def news_tools(
@@ -142,7 +149,7 @@ class NewsAnalyst:
         self.agent = BaseAgent(
             name=agent_name,
             kind=NEWS_KIND,
-            model=NEWS_MODEL,
+            model=_model_for(cfg),
             tier=NEWS_TIER,
             schema=NewsBrief,
             tools=news_tools(cfg, conn),
@@ -225,8 +232,6 @@ async def run_brief_async(agent: BaseAgent, prompt: JsonDict) -> NewsBrief:
     for attempt in range(max(1, agent.max_hops)):
         try:
             return await agent._ahop(prompt)
-        except BudgetCutError:
-            raise
         except ValidationError:
             consecutive_rejects = attempt + 1
             if consecutive_rejects >= _MAX_SCHEMA_REJECTS:

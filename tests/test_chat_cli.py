@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import scripts.chat as ag
 import skills.semifin.market_client as mc
 from skills.semifin.config import load_watchlist_config
+from src.db import brief_write
 from src.db import open as open_db
 
 ReplyFn = Callable[..., object]
@@ -314,6 +315,24 @@ def test_wiring_real_guard_rejects_off_watchlist_symbol(env: Path):
             registry["get_quote"](symbol="TSLA")
     finally:
         conn.close()
+
+
+def test_wiring_real_tool_read_brief(env: Path):
+    """read_brief is whitelisted, registered and reads the briefs table."""
+    assert "read_brief" in ag.READ_ONLY_TOOLS
+    conn = open_db(Path(":memory:"))
+    try:
+        registry = ag.build_registry(load_watchlist_config(), conn)
+        brief_write(
+            conn, "news", "2026-12-22T12:00:00+00:00", {"kind": "news", "n": 1}
+        )
+        result = registry["read_brief"](kind="news")
+    finally:
+        conn.close()
+    assert result["count"] == 1
+    assert result["briefs"][0]["payload"]["n"] == 1
+    with pytest.raises(ValueError, match="kind must be one of"):
+        registry["read_brief"](kind="nope")
 
 
 # --- chat seam contract -------------------------------------------------------

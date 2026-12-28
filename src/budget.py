@@ -39,6 +39,7 @@ ALLOWED: dict[LadderState, frozenset[str]] = {
     FLOORS_ONLY: frozenset(),
 }
 
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
