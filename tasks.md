@@ -31,12 +31,12 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S12 | Supervisor core | gate✓ 551 review✓ (fix-d1) | lane/supervisor · ☑ | b5bb0af / merged a4d1acb |
 | S12b | Runtime-watchlist dynamics | gate✓ 551 review✓ (fix-d1) | lane/supervisor · ☑ | b5bb0af / merged a4d1acb |
 | S15 | Stock backtester (optional, M5) | ☐ | master (serial) | — |
-| S16 | Digest HTML generator + HAL skill §5 | ◐ | lane/s16-digest | — |
-| S17 | Proposal publish flow v2 envelope | ◐ | lane/s17-push | — |
+| S16 | Digest HTML generator + HAL skill §5 | ☑ | master (lane/s16-digest merged) · ☑ | 7209837 / merged 8c7935c |
+| S17 | Proposal publish flow v2 envelope | ☑ | master (lane/s17-push merged) · ☑ | 80fcd81 / merged bcdffb6 |
 | S18 | Service runtime (mini-only) + instance lock | ☐ | lane/s18-service | — |
 | S19 | CI gate + `scripts/gate.sh` (ruff+pytest once; mini smoke-only) | ☐ | master (small) | — |
 | S20 | CET clock for user-facing reports (storage stays UTC) | ☐ | master (small) | — |
-| S21 | LEVEL naming contract: pin `support_1`/`resistance_1` in MARK prompt + derive fallback | ◐ | lane/s21-small | — |
+| S21 | LEVEL naming contract: pin `support_1`/`resistance_1` in MARK prompt + derive fallback | ☑ | master (lane/s21-small merged) · ☑ | ad31756 / merged 5a02c74 |
 
 ## Log
 
@@ -252,3 +252,24 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   13:15 briefs — AMS.SW levels ['last_close','range_low','resistance',
   'support'] vs IFX.DE numbered; replication output BUY→HOLD for
   AMS.SW, MXL/INTC below-band.
+- 2026-12-28 — **Stage F lanes S16/S17/S21 merged to master** (integrator
+  flow per docs/agent-workforce-plan.md §3). Pre-flight gate broken by a
+  second fixture time-bomb: tests/fixtures/depot.yaml `as_of`
+  2026-12-20 + freshness_days 7 went stale 2026-12-28 ⇒ R2 cap halved
+  ⇒ IFX 29.6% ≥ cap ⇒ BUY vetoed in 2 tests — fixed freshness_days 365
+  (c976a5b; staleness itself keeps dedicated tests with inline states).
+  Three parallel implementer lanes ran in worktrees: S16 digest_html.py
+  (27 tests, 7209837), S17 proposal_html.py + styles.py + openpaw
+  envelope v2 (31 tests, 80fcd81), S21 level-key canonicalization
+  (6 tests, ad31756). Merged in dependency order S16 (8c7935c) →
+  S17 (bcdffb6) → S21 (5a02c74). One env-dependent test failure after
+  the S17 merge — test asserted None from the default-DB path while the
+  dev checkout has real data/state.db row 1 + a rendered md file; fixed
+  hermetic by pinning proposal_html.default_path to tmp (9a89ea6).
+  Stylesheet reconciled: digest_html.py now imports the shared
+  scripts/styles.py BASE_CSS, only the 7-card grid stays local
+  (a2c41be). Gate 579 → **643 passed**, ruff + black clean. Worktrees
+  and lane branches cleaned up. Open on this segment: test/review
+  agents on the merged steps, live mini deploy + one HAL digest and
+  proposal publish (Done criteria), then S18 (service runtime + lock),
+  S19 (CI gate), S20 (CET display).
