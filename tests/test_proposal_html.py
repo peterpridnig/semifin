@@ -396,7 +396,13 @@ def test_cli_row_id_and_file_exclusive(tmp_path: Path):
     assert "exactly one of --file or --row-id" in proc.stderr
 
 
-def test_cli_row_id_renders_db_row_seeded(seeded_db: Path, tmp_path: Path):
+def test_cli_row_id_renders_db_row_seeded(
+    seeded_db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # isolate from the repo's real results/proposals/ files — the repo root
+    # must not shadow the tmp-seeded row (name depends on the row's own ts).
+    # The CLI runs as a SUBPROCESS, so isolate via env var, not monkeypatch.
+    monkeypatch.setenv("SEMIFIN_REPO_ROOT", str(tmp_path))
     out = tmp_path / "row.html"
     proc = _run_cli(
         "--row-id",

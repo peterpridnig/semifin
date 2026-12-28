@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -79,6 +80,8 @@ __all__ = [
 ]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if _env_root := os.environ.get("SEMIFIN_REPO_ROOT"):  # test/CLI isolation hook
+    REPO_ROOT = Path(_env_root)
 
 # §8.2 — the exact gate-section header the S08/S09 renderer writes (`render`
 # in src/proposal_render.py); verbatim text, used by publish verification.
