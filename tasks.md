@@ -35,12 +35,25 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S17 | Proposal publish flow v2 envelope | ☑ | master (lane/s17-push merged) · ☑ | 80fcd81 / merged bcdffb6 |
 | S17b | Pub-name timestamp + full-proposal mail + back-btn | ☑ | master · ☑ | ddbac30 + 5206606 |
 | S18 | Service runtime (mini-only) + instance lock | ☐ | lane/s18-service | — |
-| S19 | CI gate + `scripts/gate.sh` (ruff+pytest once; mini smoke-only) | ☐ | master (small) | — |
-| S20 | CET clock for user-facing reports (storage stays UTC) | ☐ | master (small) | — |
+| S19 | CI gate + `scripts/gate.sh` (ruff+pytest one interpreter) | ☑ | master (CI gate.yml) · ☑ | 35c741b / 0a9e7a9 / 6f3855d |
+| S20 | CET clock for user-facing reports (storage stays UTC) | ☑ | master · ☑ | 6f3855d |
 | S21 | LEVEL naming contract: pin `support_1`/`resistance_1` in MARK prompt + derive fallback | ☑ | master (lane/s21-small merged) · ☑ | ad31756 / merged 5a02c74 |
 
 ## Log
 
+- 2026-12-28 (S19) — CI gate: `scripts/gate.sh` + GH Actions
+  `gate.yml` (push master + PRs). One entrypoint: ruff + pytest.
+  Run 1 failed (bare `python3 -m pytest` unreachable); fixed with a
+  single-interpreter resolution (`PYTHON` > `.venv/bin/python` >
+  `python3`) → runs 2–3 green. Suite unchanged (670 with S20).
+  35c741b, 0a9e7a9, 6f3855d.
+- 2026-12-28 (S20) — display clock: `src/display_time.py`
+  (`to_local`/`ts_local`, ZoneInfo Europe/Berlin; winter CET +1,
+  summer CEST +2). Wired into proposal render head, propose list/show,
+  digest (drought/health/killswitch/meta), proposal page head,
+  supervisor status + watchlist, chat tool-echo (ts/time/as_of).
+  Storage and LLM payloads stay UTC; naive input renders verbatim.
+  Suite 662 → **670 passed**, ruff/black clean. 6f3855d.
 - 2026-12-22 — board created; Stage A wave opened (S01/S02/S03 lanes).
 - 2026-12-23 — M1 opened: token meter baseline 31.7% weekly (glm-5.3-flash
   4,828 req); S01/S02/S03 dispatched on fresh lanes (reasoning: high);

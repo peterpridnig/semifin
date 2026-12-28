@@ -1190,6 +1190,33 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
   envelope); one live publish + full-proposal mail executed via HAL's
   chat pipeline.
 
+- ☑ **[S19] CI gate: `scripts/gate.sh` + GitHub Actions** (~2h) —
+  one gate entrypoint (`bash scripts/gate.sh`: ruff + pytest, single
+  invocation) for local shells and CI alike; a green master commit then
+  only needs `git pull` + smoke on mini. `.github/workflows/gate.yml`
+  runs on push to master + PRs (Python 3.12, deps pinned to the actual
+  test-surface imports). First run failed (`python3 -m pytest` — pip
+  installed pytest into the setup env but bare `python3` resolved
+  elsewhere); fixed by resolving **one** interpreter (`PYTHON` env >
+  `.venv/bin/python` > `python3`) for both ruff and pytest.
+  *Done:* gate green locally (670 tests); CI runs 1 fail → 2/3 success
+  (0a9e7a9, 6f3855d); green-run evidence in the Actions history.
+
+- ☑ **[S20] Display clock: user-facing timestamps in CET/CEST, storage
+  stays UTC** (~2h) — `src/display_time.py` (`DISPLAY_TZ =
+  ZoneInfo("Europe/Berlin")`, `to_local`, `ts_local`) renders aware
+  timestamps in Peter's local clock with the right winter/summer label
+  (CET +1 / CEST +2); DST follows the zone, not a fixed offset. Wired
+  into every user-facing renderer: proposal render head, propose
+  list/show, digest (news drought/headline, agent-health, killswitch
+  deadline, generated-meta), proposal page head, supervisor
+  status/watchlist stamps, and chat tool-result echo (ts/time/as_of
+  fields only). Contract: **all timestamps render local, storage and
+  LLM payloads stay UTC** — naive/unparseable values render verbatim,
+  never raise. Seconds shown only when non-zero.
+  *Done:* 670 tests green + ruff/black clean (6f3855d); CI run 3
+  success; 8 new tests (tests/test_display_time.py).
+
 - ☐ **[S18] Service-style runtime on mini (repo-owned, mini-only)**
   (~½d) — prerequisite: DB-backed single-instance lock in
   `src/supervisor.py` (`kv` lock + stale-ts takeover; verified absent
