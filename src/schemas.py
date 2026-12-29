@@ -322,9 +322,10 @@ TextStrict = Annotated[
     AfterValidator(_screen_str),
 ]
 
-# 512: Google News RSS article URLs are long base64 redirect links
-# (observed 313-316 chars, 2026-12-25) and must pass verbatim as sources.
-_URL_MAX_LENGTH: Final[int] = 512
+# 512->768: Google News RSS article URLs are long base64 redirect links
+# (observed 313-316 chars 2026-12-25; 573 chars live 2026-12-29) and must
+# pass verbatim as sources.
+_URL_MAX_LENGTH: Final[int] = 768
 
 # Proposal citations may embed verbatim Google News redirect URLs — same
 # length class as NewsBrief sources.
@@ -352,6 +353,24 @@ def _check_urls(urls: list[str]) -> list[str]:
 #: Upper bound beyond which a value can no longer be a disclaimer string.
 DISCLAIMER_SCAN_MAX_LENGTH: Final[int] = 4096
 
+#: The advice phrase (lowercase) a stripped value must be (near-)identical to.
+_DISCLAIMER_PHRASE: Final[str] = "not financial advice"
+
+#: Framing around the phrase that still reads as pure boilerplate (lowercase,
+#: phrase removed, punctuation stripped): the verbatim §10 disclaimers plus
+#: the observed live LLM sign-offs.
+_DISCLAIMER_FRAMINGS: Final[frozenset[str]] = frozenset(
+    {
+        "",
+        "proposal only — not executed by the system",
+        "proposal only",
+        "not executed by the system",
+        "research suggestion",
+        "research-grade only",
+        "research grade only",
+    }
+)
+
 
 # --------------------------------------------------------------------------- #
 # Base models                                                                  #
@@ -359,9 +378,25 @@ DISCLAIMER_SCAN_MAX_LENGTH: Final[int] = 4096
 
 
 def _is_disclaimer_like(value: Any) -> bool:
+    """True iff the WHOLE value is disclaimer boilerplate (not merely mentions it).
+
+    Stripping used to fire on any value *containing* "not financial advice",
+    which nuked legit LLM-authored bodies that append the advice note
+    (observed live 2026-12-29: two NewsBrief summaries ended "Research-grade
+    only, not financial advice." → ``summary`` dropped → schema-reject →
+    dead-letter). Only whole-value boilerplate — the verbatim renderer
+    disclaimers and their close rephrasings — is stripped.
+    """
     if not isinstance(value, str) or len(value) > DISCLAIMER_SCAN_MAX_LENGTH:
         return False
-    return "not financial advice" in value.lower()
+    low = value.lower().strip()
+    idx = low.find(_DISCLAIMER_PHRASE)
+    if idx < 0:
+        return False
+    remainder = (low[:idx] + low[idx + len(_DISCLAIMER_PHRASE) :]).strip(
+        " \n\t.,;:!—-\"'`()"
+    )
+    return remainder in _DISCLAIMER_FRAMINGS
 
 
 class _ContractStrict(BaseModel):
@@ -372,7 +407,13 @@ class _ContractStrict(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _strip_disclaimer_fields(cls, values: Any) -> Any:
-        """The renderer adds the verbatim disclaimer — LLM must not inject it."""
+        """The renderer adds the verbatim disclaimer — LLM must not inject it.
+
+        Strips only whole-value disclaimer boilerplate: substantive fields
+        that merely END with the advice note survive (the screening layer
+        already rejects directive-style injection; content mentioning the
+        phrase is not an injection).
+        """
         if isinstance(values, dict):
             return {k: v for k, v in values.items() if not _is_disclaimer_like(v)}
         return values

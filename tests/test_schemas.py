@@ -425,11 +425,52 @@ def test_proposal_citation_boundary_512() -> None:
     assert Proposal.model_validate({**GOOD_PROPOSAL, "citations": [url]})
 
 
+def test_proposal_citation_accepts_573_char_live_redirect() -> None:
+    # Observed live on mini 2026-12-29: a Google News redirect of 573 chars
+    # (beyond the old 512 cap) killed the brief + proposal chain.
+    url = "https://news.google.com/rss/articles/" + "a" * 536  # exactly 573
+    assert len(url) == 573
+    proposal = Proposal.model_validate(
+        {**GOOD_PROPOSAL, "citations": ["NewsBrief x", url]}
+    )
+    assert proposal.citations[1] == url
+
+
 def test_proposal_citation_still_rejects_overlong_string() -> None:
-    with pytest.raises(ValidationError, match="at most 512"):
+    with pytest.raises(ValidationError, match="at most 768"):
         Proposal.model_validate(
-            {**GOOD_PROPOSAL, "citations": ["x" * 513]},
+            {**GOOD_PROPOSAL, "citations": ["x" * 769]},
         )
+
+
+def test_newsbrief_summary_with_advice_note_survives() -> None:
+    # Live failure 2026-12-29 (dead_letter ids 206/207): GLM news briefs ended
+    # "Research-grade only, not financial advice." — the old whole-field
+    # stripper dropped the summary itself → 'Field required' schema-reject.
+    payload = {
+        **GOOD_NEWS,
+        "summary": "Chip stocks dip as Intel falls over 1%. "
+        "Research-grade only, not financial advice.",
+    }
+    brief = NewsBrief.model_validate(payload)
+    assert "not financial advice" in brief.summary
+
+
+def test_verbatim_disclaimer_value_still_stripped() -> None:
+    # An actual field whose whole value is the §10 boilerplate is still
+    # an injected disclaimer and must be dropped (anti-injection kept).
+    payload = {**GOOD_PROPOSAL, "rationale": DISCLAIMER}
+    with pytest.raises(ValidationError):
+        Proposal.model_validate(payload)
+
+
+def test_disclaimer_rephrasing_still_stripped() -> None:
+    payload = {
+        **GOOD_PROPOSAL,
+        "rationale": "Research suggestion, not financial advice.",
+    }
+    with pytest.raises(ValidationError):
+        Proposal.model_validate(payload)
 
 
 def test_risks_items_keep_300_cap() -> None:
