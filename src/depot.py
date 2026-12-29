@@ -339,7 +339,10 @@ def build_depot_state(
     """Merge yaml + ledger rows into a DepotState (§7.2 merging rules).
 
     ``ledger_rows`` must be chronological (oldest first — db.holdings_list
-    order). Pure function: no DB access, no clock reads (``now`` injectable
+    order). Symbols covered by the ledger OVERRIDE their yaml row; symbols
+    journalled on the ledger but absent from the yaml positions list
+    (S24 CLI-recorded fills) surface as ``source="ledger"`` positions as
+    well. Pure function: no DB access, no clock reads (``now`` injectable
     for the freshness gate).
     """
     now = now or datetime.now(UTC)
@@ -373,6 +376,16 @@ def build_depot_state(
                     avg_price=pos.avg_price,
                     source="yaml",
                 )
+            )
+    # Ledger-only symbols (S24 CLI-recorded fills for symbols absent from
+    # the yaml positions list) surface as ledger positions too - a first
+    # CLI buy against ``positions: []`` must still show up.
+    yaml_syms = {pos.symbol for pos in cfg.positions}
+    for sym in sorted(set(by_symbol) - yaml_syms):
+        qty, avg = _fifo_average(by_symbol[sym])
+        if qty > 0:
+            positions.append(
+                DepotPosition(symbol=sym, qty=qty, avg_price=avg, source="ledger")
             )
 
     cash = {entry.currency: entry.amount for entry in cfg.cash}

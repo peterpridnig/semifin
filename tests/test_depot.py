@@ -108,6 +108,25 @@ def test_ledger_overrides_yaml_per_symbol_fifo(conn: sqlite3.Connection) -> None
     assert other.source == "yaml"
 
 
+def test_ledger_only_symbol_surfaced_from_merge(conn: sqlite3.Connection) -> None:
+    # MXL has journalled rows but NO yaml position: build_depot_state must
+    # surface it as a ledger-only position (qty/avg from FIFO) instead of
+    # silently dropping it (§7.2 mirror semantics).
+    rows = [
+        _holding("2026-12-21T10:00:00Z", "MXL", "BUY", "60", "58.00"),
+        _holding("2026-12-21T11:00:00Z", "MXL", "BUY", "20", "61.00"),
+        _holding("2026-12-21T12:00:00Z", "MXL", "SELL", "20", "62.00"),
+    ]
+    state = _state(_yaml_cfg(), rows)
+    pos = state.position("MXL")
+    assert pos is not None
+    assert pos.qty == Decimal("60")
+    # FIFO: sell 20 consumes the oldest 60@58 lot ⇒ 40@58 + 20@61
+    # ⇒ qty 60, avg = (40·58 + 20·61)/60 = 59.00
+    assert pos.avg_price == Decimal("59.00")
+    assert pos.source == "ledger"
+
+
 def test_cash_always_from_yaml(conn: sqlite3.Connection) -> None:
     rows = [
         _holding("2026-12-19T09:00:00Z", "IFX.DE", "BUY", "10", "50.00"),
@@ -280,7 +299,10 @@ def test_marks_value_and_mark_ts_written(
     _seed_candle(candles_dir, "INTC", "2026-12-22T21:00:00Z", "35.50")
     _seed_candle(candles_dir, "EURUSD=X", "2026-12-22T21:00:00Z", "1.0678056479")
     load_depot_state(
-        conn, depot_path=TEST_YAML, now=NOW, marks_dir=candles_dir,
+        conn,
+        depot_path=TEST_YAML,
+        now=NOW,
+        marks_dir=candles_dir,
         fx_pairs={"USD": "EURUSD=X"},
     )
     snap = {
@@ -307,7 +329,10 @@ def test_marks_total_equity_sums_all_legs(
     _seed_candle(candles_dir, "INTC", "2026-12-22T21:00:00Z", "35.50")
     _seed_candle(candles_dir, "EURUSD=X", "2026-12-22T21:00:00Z", "1.0678056479")
     load_depot_state(
-        conn, depot_path=TEST_YAML, now=NOW, marks_dir=candles_dir,
+        conn,
+        depot_path=TEST_YAML,
+        now=NOW,
+        marks_dir=candles_dir,
         fx_pairs={"USD": "EURUSD=X"},
     )
     snap = {
@@ -330,7 +355,10 @@ def test_marks_skip_total_when_price_missing(
     _seed_candle(candles_dir, "IFX.DE", "2026-12-22T17:30:00Z", "49.22")
     # no INTC candle: INTC mark absent, total_equity withheld
     load_depot_state(
-        conn, depot_path=TEST_YAML, now=NOW, marks_dir=candles_dir,
+        conn,
+        depot_path=TEST_YAML,
+        now=NOW,
+        marks_dir=candles_dir,
         fx_pairs={"USD": "EURUSD=X"},
     )
     snap = {
@@ -351,7 +379,10 @@ def test_marks_skip_total_when_fx_missing(
     _seed_candle(candles_dir, "INTC", "2026-12-22T21:00:00Z", "35.50")
     # no EURUSD=X candle: USD cash/position conversion unavailable ...
     load_depot_state(
-        conn, depot_path=TEST_YAML, now=NOW, marks_dir=candles_dir,
+        conn,
+        depot_path=TEST_YAML,
+        now=NOW,
+        marks_dir=candles_dir,
         fx_pairs={"USD": "EURUSD=X"},
     )
     snap = {
@@ -370,15 +401,13 @@ def test_marks_cash_only_depot_marks_cash_as_equity(
     # 2026-12-26: 10,000 EUR, no holdings)
     yaml_file = tmp_path / "depot_cash_only.yaml"
     yaml_file.write_text(
-        'as_of: 2026-12-26\n'
-        'currency: EUR\n'
+        "as_of: 2026-12-26\n"
+        "currency: EUR\n"
         'cash:\n  EUR: "10000.00"\n'
         "positions: []\n",
         encoding="utf-8",
     )
-    state = load_depot_state(
-        conn, depot_path=yaml_file, now=NOW, marks_dir=tmp_path
-    )
+    state = load_depot_state(conn, depot_path=yaml_file, now=NOW, marks_dir=tmp_path)
     assert state.positions == []
     snap = {
         str(r["key"]): str(r["value"])
@@ -425,7 +454,10 @@ def test_marks_zero_cash_leg_ne_no_rate(
     _seed_candle(candles_dir, "INTC", "2026-12-22T21:00:00Z", "35.50")
     _seed_candle(candles_dir, "EURUSD=X", "2026-12-22T21:00:00Z", "1.0678056479")
     load_depot_state(
-        conn, depot_path=TEST_YAML, now=NOW, marks_dir=candles_dir,
+        conn,
+        depot_path=TEST_YAML,
+        now=NOW,
+        marks_dir=candles_dir,
         fx_pairs={"USD": "EURUSD=X"},
     )
     snap = {

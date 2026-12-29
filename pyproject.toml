@@ -63,3 +63,13 @@ max-args = 8
 # by definition); PLC0415/PLR2004: local render imports + small-window guards
 "scripts/proposal_anatomy.py" = ["N806", "PLR2004", "PLC0415", "RUF001"]
 "tests/test_proposal_anatomy.py" = ["PLW2901"]
+# trade CLI (S24): sys.path bootstrap puts src/skills imports at line 60 (not
+# "top-level" position-wise so ruff flags them E402/RUF100-unaware) plus the
+# lazy src.db open inside subcommands; the CLI entry is one explicit parser
+# fan-out (branches/stmts/params by design, like supervisor/chat); _cash
+# length and cash-tag parse constants are the contract (3..8 alpha codes,
+# 'cash=' prefix); RUF005 unpacking a 2-tuple built in place reads worse.
+"scripts/trade.py" = [
+    "PLC0415", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLR2004", "RUF005",
+]
+"tests/test_trade_cli.py" = ["PLR0913", "PLR0917", "PLC0415"]
