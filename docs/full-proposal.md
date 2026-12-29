@@ -762,6 +762,35 @@ depot never vetoes proposals by itself — it only shrinks them. When the
 every proposal additionally carries the warning
 `cash figures predate N recorded trades`.
 
+**Trade-entry CLI (S24, `scripts/trade.py`):** the user-side tool that
+appends to the `holdings` ledger and keeps `config/depot.yaml`'s cash/`as_of`
+in step (full howto: `docs/trade-howto.md`). HAL-friendly contract: single
+shot, no stdin; first output line is `ok …` (exit 0) or `error: …` (exit 1);
+`buy`/`sell`/`undo`/`cash` take `--dry-run`, buy/sell take `--json`
+(single-line machine payload). Semantics:
+`buy`/`sell <SYMBOL> <QTY> <PRICE> [--fee F] [--currency CCY] [--ts ISO]
+[--note …] [--no-cash]` appends a journal row and — unless `--no-cash` —
+rewrites the matching `cash:` key by `−(qty·price+fee)` for BUY and
+`+(qty·price−fee)` for SELL and bumps `as_of`; any recorded fill (even a
+`--no-cash` backfill) refreshes the `as_of` anchor. Cash-tracked rows store
+their resulting balance in the note (`cash=<after> | <user note>`), so
+`undo <row-id>` (newest row of a symbol only — the ledger is processed in
+id order, keeping the FIFO valid) deletes the row and restores the
+**pre-fill** balance implied by the tag. Cash-tracked rows for fills on
+non-today timestamps are rejected (`--no-cash` for backfilling lots held
+before the journal existed — seed an older opening lot with
+`buy --no-cash --ts <original>`). Sells against a symbol with no journalled
+history are rejected (typo/seed protection); oversells are always rejected
+(they would poison the FIFO average). `cash <CCY> <AMOUNT>` sets a balance
+directly (deposits/withdrawals/dividends); `list` echoes journalled rows;
+`show` prints the merged depot state. Symbols must be on the watchlist
+(allowlist echoed on rejection). The CLI never contacts a broker, never
+places orders (§7.3) and is the ONLY sanctioned writer to `holdings` and to
+the `cash:`/`as_of` keys of `depot.yaml` besides the user's hand edits.
+`build_depot_state` surfaces ledger-only symbols (journalled qty > 0 with no
+yaml position) as `source="ledger"` positions, so journal-only depots stay
+visible to proposals and `show`.
+
 ## 8. Proposal model
 
 `Proposal` fields: `symbol, action (BUY/SELL/HOLD/WATCH), entry_zone, stop,
@@ -1301,6 +1330,22 @@ secondary ledger, no longer separately deferred.)*
   suppressed (night/weekend rows incl. all Dec-25 holiday rows and the
   00:31/01:31/04:32 night chain) — matching the morning-analysis count
   (15/79% born while Xetra closed) one-for-one.
+
+### Stage G+ — trade-entry CLI (S24)
+
+- ◐ **[S24] `scripts/trade.py` journal CLI + ledger-only depot merge**
+  (~½d) — user-side tool appending executed broker fills to the
+  `holdings` ledger and keeping `config/depot.yaml`'s cash/`as_of` in step
+  (semantics in §7.2; howto in `docs/trade-howto.md` + runbook §11).
+  *Done:* CLI with buy/sell/undo(=/cash/list/show), HAL-friendly
+  ok/error contract, cash-tag undo (pre-fill restore), newest-only undo,
+  sell-needs-journal + oversell rejection, --no-cash backfill, --dry-run,
+  --json; `build_depot_state` surfaces ledger-only symbols as
+  `source="ledger"`; 30 new tests (tests/test_trade_cli.py,
+  tests/test_depot.py); 767 tests green + ruff clean; smoke-tested
+  end-to-end incl. double undo. *Not* in scope: broker contact
+  (`scripts/chat.py` stays read-only), order placement (§7.3), HAL push
+  of fills (user may ask HAL to run the CLI).
 
 ## 13. Milestones
 

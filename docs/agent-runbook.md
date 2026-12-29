@@ -544,3 +544,28 @@ brief-vs-dead-letter joins) see **§9** and `docs/pull-howto.md`.
 | "Is the system running?" | runbook §7 liveness one-liner (process, not DB) |
 | Pause state, budget, timers at a glance | `scripts/supervisor.py status` |
 | Full snapshot to take away | §10.4 copy (db + -wal + -shm) |
+| Log an executed broker fill | §11 trade CLI (`scripts/trade.py`) |
+
+## 11. Recording an executed fill — trade CLI (S24)
+
+After executing a trade at the broker, journal it. This updates the depot
+sources (holdings ledger in `data/state.db`, cash + `as_of` in
+`config/depot.yaml`) so proposals stay depot-aware. Full guide incl. seeding
+and dry-run examples: `docs/trade-howto.md`.
+
+```bash
+.venv/bin/python scripts/trade.py buy  MXL 100 58.35 --fee 1.95
+.venv/bin/python scripts/trade.py sell MXL 100 63.10 --fee 1.95
+.venv/bin/python scripts/trade.py undo <row-id>
+.venv/bin/python scripts/trade.py cash EUR 10000
+.venv/bin/python scripts/trade.py list          # rows, newest first
+.venv/bin/python scripts/trade.py show          # depot state (merged)
+```
+
+Contract: first output line `ok …` / `error: …`, exit 0/1, nothing reads
+stdin; `--dry-run` previews, `--json` gives a single-line machine payload.
+It NEVER contacts a broker and never places orders. Symbols must be on the
+watchlist; sells require journalled history (seed older lots with
+`buy --no-cash --ts <original>`, see "Seeding an older opening lot" in the
+howto); `undo` works newest-row-only and restores the pre-fill cash value.
+All numbers are exact decimals.

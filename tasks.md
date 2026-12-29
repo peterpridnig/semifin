@@ -40,8 +40,22 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S21 | LEVEL naming contract: pin `support_1`/`resistance_1` in MARK prompt + derive fallback | ☑ | master (lane/s21-small merged) · ☑ | ad31756 / merged 5a02c74 |
 | S22 | Candle anatomy section in proposal HTML | ☑ | master · ☑ | 49f4789 |
 | S23 | Venue-windowing: required `venues:` map + per-venue MARK gate + PROPOSAL emission windows (review item #9) | gate✓ local (733) · master pending commit | master (serial) | — |
+| S24 | `scripts/trade.py` journal CLI (+ ledger-only depot merge) | gate✓ (767) + ruff✓ · commit | master (serial) | 4d65199 |
 
 ## Log
+
+- 2026-12-29 (S24) — trade-entry CLI landed (`scripts/trade.py`,
+  commit 4d65199): journal-only recorder for executed broker fills
+  (holdings ledger + depot.yaml cash/as_of) with the HAL-friendly
+  ok/error one-liner contract; buy/sell cash deltas exact-decimal
+  (BUY −(qty·price+fee), SELL +(qty·price−fee)), cash-tag notes enable
+  pre-fill `undo` restore (newest row only), sell-needs-journal +
+  oversell + negative-cash + non-watchlist rejections, --no-cash
+  backfill keeps as_of bump, --dry-run/--json everywhere;
+  `build_depot_state` gained ledger-only symbol surfacing
+  (source="ledger"); docs: trade-howto.md + runbook §11 + proposal §7.2
+  addendum + §12 Stage G+. 767 tests + ruff clean. chat.py untouched
+  (read-only per user).
 
 - 2026-12-29 (S23a–c) — venue-windowing landed in one pass (review item
   #9): `skills/semifin/config.py` VenuesConfig (required top-level
