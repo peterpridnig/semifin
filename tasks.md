@@ -38,8 +38,32 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S19 | CI gate + `scripts/gate.sh` (ruff+pytest one interpreter) | ☑ | master (CI gate.yml) · ☑ | 35c741b / 0a9e7a9 / 6f3855d |
 | S20 | CET clock for user-facing reports (storage stays UTC) | ☑ | master · ☑ | 6f3855d |
 | S21 | LEVEL naming contract: pin `support_1`/`resistance_1` in MARK prompt + derive fallback | ☑ | master (lane/s21-small merged) · ☑ | ad31756 / merged 5a02c74 |
+| S22 | Candle anatomy section in proposal HTML | ☑ | master · ☑ | 49f4789 |
+| S23 | Venue-windowing: required `venues:` map + per-venue MARK gate + PROPOSAL emission windows (review item #9) | gate✓ local (733) · master pending commit | master (serial) | — |
 
 ## Log
+
+- 2026-12-29 (S23a–c) — venue-windowing landed in one pass (review item
+  #9): `skills/semifin/config.py` VenuesConfig (required top-level
+  `venues:` map, normalized keys, coverage validator) +
+  CalendarHours.proposal_window + CalendarConfig.timezone (ZoneInfo-
+  validated) with venue_open/venue_window gates (Berlin-local wall
+  times, weekend/holiday close, unknown-venue close, window fallback to
+  open/close hours); supervisor MARK gate in tick_once (partition by
+  venue_open, closed symbols via _record_skip ⇒ miss-exempt, open-only
+  wave) + PROPOSAL window gate in run_proposal_cycle (per-symbol
+  skip-beat `PROPOSAL-<sym>`, deterministic floor suppressed, force
+  bypass); shipped config: venues map + Europe/Berlin (XETRA/SIX mark
+  09:00–17:30, emit 09:30–17:30; NASDAQ mark 15:30–18:00, emit
+  16:00–19:00 — MXL/INTC evening window, rows corrected from ET-style
+  to Berlin). Tests: tests/test_venue_windows.py (16) + 3 gate tests +
+  fixture migration (single unwrap fix: `timezone:` key was being
+  swallowed into exchanges). Gate: 733 passed, ruff + black clean
+  (changed files). Production replay (mini state.db, 19 rows):
+  4/19 emit (all Mon 12-28 in-session), 15/19 suppressed — matches the
+  published timing analysis one-for-one. Docs: full-proposal §12 Stage
+  G, review item #9 RESOLVED, runbook §8 gotcha. NOT yet deployed to
+  mini (user decides; ff-merge + `systemctl --user restart semifin`).
 
 - 2026-12-28 (S18) — service runtime prep: DB-backed instance lock
   (`instance_lock_ts` via kv, renew 60 s, stale >180 s takeover;

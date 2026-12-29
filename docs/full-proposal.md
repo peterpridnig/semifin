@@ -1264,6 +1264,44 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
 risk land early — `config/depot.yaml` primary, `holdings` table as merged
 secondary ledger, no longer separately deferred.)*
 
+### Stage G — venue-windowing (S23)
+
+- ◐ **[S23a–c] Venue-windowing: per-venue MARK gate + PROPOSAL emission
+  windows** (~½d) — closes full-proposal-review item #9. `watchlist.yaml`
+  gains a required top-level `venues:` map (symbol → exchange key into
+  `calendar:`; missing mapping = load-time error, §11 fail-fast philosophy,
+  keeps sector swaps yaml-only) and a required `calendar.timezone`; each
+  exchange optionally carries `proposal_window: "HH:MM-HH:MM"` (narrower
+  than open/close; missing ⇒ proposals follow open/close hours; windows
+  must end before midnight — no wraps). Two gates in the supervisor:
+  (1) **MARK venue gate** in `tick_once` — closed-venue symbols skip the
+  wave with a `venue-closed` skipped-beat and timer re-mark (the §5 miss
+  counter never advances ⇒ closed hours can never freeze an agent);
+  open-venue symbols wave normally; closed-only roster ⇒ no market task.
+  (2) **PROPOSAL emission-window gate** in `run_proposal_cycle` — outside
+  the venue window: no row, no file, no push, and the deterministic floor
+  is suppressed too (overnight bars must not re-appear as tradable levels;
+  supersedes the §8 night-chain at the window open instead of fighting it);
+  per-symbol skipped-beat `PROPOSAL-<symbol>` keeps visibility; `force=True`
+  (CLI `run-once --force-stale`) bypasses by design (manual override).
+  Shipped windows (Europe/Berlin): XETRA/SIX open 09:00–17:30, emission
+  09:30–17:30; NASDAQ 15:30–18:00 mark-hours (= US 09:30–12:00 ET real
+  session; informational v1) with emission 16:00–19:00 — the MXL/INTC
+  evening window the user approved (trades 16:00–18:00 CET; the window
+  spans 3 h so hourly cycles can never fall out of a defined window).
+  NEWS/SECTOR/SCOUT stay 24/7 (v1); R7 size factor unchanged.
+  *Done:* loader schema (VenuesConfig, CalendarHours.proposal_window,
+  CalendarConfig.timezone with venue_open/venue_window gates) +
+  fail-fast coverage validator; shipped config updated (venues map +
+  Berlin windows + NASDAQ rows corrected from ET-style to Berlin wall
+  times); supervisor gates + per-symbol beats; 20 new tests
+  (tests/test_venue_windows.py, tests/test_supervisor.py gate tests);
+  733 tests green + ruff/black clean; 19-proposal production replay:
+  4/19 emit (Mon 2026-12-28 10:15–16:11 CET, all in-session), 15/19
+  suppressed (night/weekend rows incl. all Dec-25 holiday rows and the
+  00:31/01:31/04:32 night chain) — matching the morning-analysis count
+  (15/79% born while Xetra closed) one-for-one.
+
 ## 13. Milestones
 
 - **M1** = Stage A done (S01–S04, S04b) — data + config foundation

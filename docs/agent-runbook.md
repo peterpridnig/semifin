@@ -331,6 +331,7 @@ prompt (or `--loop`) is waiting; no separate liveness concept applies.
   `config/watchlist.yaml` `budget_preset:`.
 - **Push to HAL is off by default**: briefs/proposals remain pull-only until you set `push_enabled: yes` (cfg `PUSH` or kv key). Fire discipline never depends on this flag.
 - **roster changes** (edit `config/watchlist.yaml`) are picked up at the next wave boundary; additions trigger a warmup ingest (network), removals retire the symbol cleanly.
+- **Venue windows (S23)**: every watchlist symbol **must** have a `venues:` mapping (symbol → exchange key) — a missing mapping fails at load AND at the S12b reload (deliberate-edit discipline, like `sector:`). MARK waves only inside the venue's open/close hours; PROPOSAL emits only inside the venue's `proposal_window` (Europe/Berlin: XETRA/SIX 09:30–17:30; NASDAQ 16:00–19:00 = the MXL/INTC evening window). Outside a window you'll see `venue-closed` / `venue-window-closed` skipped-beats ("skipped" in status is normal, not a failure) — no row, no file, no push, and the overnight chain is superseded at the window open. Manual override: `run-once proposal --force-stale` bypasses the window gate. Windows must end before midnight (loader rejects wraps); hour/30-min timer anchors drift, so keep windows ≥ the cadence span you want covered. NEWS/SECTOR/SCOUT stay 24/7.
 
 ## 9. Questions over DB-stored agent output (briefs database)
 
