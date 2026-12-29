@@ -796,6 +796,24 @@ class Supervisor:
         symbols = symbols if symbols is not None else list(self.roster)
         written: list[tuple[str, str, Path]] = []
         for symbol in symbols:
+            # S23b PROPOSAL window gate: outside the venue's emission window
+            # ⇒ no LLM-level work, no row, no file, no push; the §8
+            # deterministic floor is suppressed too (overnight rows must not
+            # re-appear as tradable levels the next morning). force=True
+            # (CLI run-once --force-stale) bypasses the gate by design.
+            if not force and self.cfg.calendar is not None:
+                ok, reason = self.cfg.calendar.venue_window(
+                    self.cfg.venue_for(symbol), now, symbol
+                )
+                if not ok:
+                    _beat(
+                        self.conn,
+                        f"PROPOSAL-{symbol}",
+                        self.clock,
+                        "skipped",
+                        f"venue-window-closed: {reason}",
+                    )
+                    continue
             try:
                 briefs = propose._load_briefs(self.conn, symbol)
                 outcome = propose.assemble(
@@ -876,6 +894,24 @@ class Supervisor:
         ]
         kind_dues = [n for n in due if n in RUN_KINDS]
 
+        # S23a MARK venue gate: symbols of closed venues skip the wave and
+        # go through _record_skip (which re-marks the timer ⇒ the §5 miss
+        # counter never advances, closed hours can never freeze the agent).
+        market_open: list[str] = []
+        if self.cfg.calendar is None:
+            market_open = market_dues
+        else:
+            for symbol in market_dues:
+                ok, reason = self.cfg.calendar.venue_open(
+                    self.cfg.venue_for(symbol), now, symbol
+                )
+                if ok:
+                    market_open.append(symbol)
+                else:
+                    self._record_skip(
+                        market_timer_name(symbol), f"venue-closed: {reason}"
+                    )
+
         # Budget pre-gate: whole-cycle admission for LLM kinds (§6.3). The
         # deterministic-floor proposal builder is exempt from the pre-gate.
         llm_dues = [k for k in kind_dues if k != "proposal"]
@@ -892,8 +928,8 @@ class Supervisor:
         run_kinds = {k for k in run_kinds if self._kind_enabled(k)}
 
         tasks: list[tuple[str, Awaitable[Any]]] = []
-        if market_dues:
-            tasks.append(("market", self._run_market_and_beat(market_dues)))
+        if market_open:
+            tasks.append(("market", self._run_market_and_beat(market_open)))
         if "news" in run_kinds:
             tasks.append(("news", self._run_analyst("news")))
         if "sector" in run_kinds:
