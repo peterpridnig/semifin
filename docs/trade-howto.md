@@ -102,3 +102,12 @@ straightforward fill, HAL will first show you the `--dry-run` output.
     trade.py list [--symbol SYM] [--limit N] [--json]
     trade.py show [--json]
     trade.py help
+
+## Keep the two depots in step
+
+The depot lives per machine (`data/state.db` + `config/depot.yaml` are
+git-ignored) — this repo checkout and mini each have their own copy, and
+HAL reads mini's. Record every fill **on mini** (that is the one HAL and
+the production loop see); if you also ran a fill locally, replay the same
+commands on mini or vice versa. One caveat when replaying: row ids differ
+between hosts and `undo` is newest-row-only per host.
