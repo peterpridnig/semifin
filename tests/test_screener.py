@@ -41,6 +41,12 @@ def _screen_cfg(
     return WatchlistConfig.model_validate(
         {
             "watchlist": ["IFX.DE", "MXL", "AMS.SW", "INTC"],
+            "venues": {
+                "IFX.DE": "XETRA",
+                "MXL": "NASDAQ",
+                "AMS.SW": "SIX",
+                "INTC": "NASDAQ",
+            },
             "sector": {
                 "name": "semiconductors",
                 "index_proxies": ["^SOX", "SOXX"],
