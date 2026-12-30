@@ -37,7 +37,7 @@ import sqlite3
 import sys
 import tempfile
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Final
 
@@ -897,20 +897,36 @@ def _card_proposals_body(data: dict) -> str:
         )
         act = str(r["action"]) or "—"
         act_pill = {"BUY": "ok", "SELL": "bad"}.get(act.upper(), "info")
+
+        def _lvl(raw: object, _ccy: str = row_ccy) -> str:
+            """2-dp signed level (€45.40) — proposals store venue-cast
+            full precision, the digest shows readable copy (§11: display
+            quantization only; SQL/JSON stay verbatim)."""
+            signed_raw = signed(raw or "-", _ccy)
+            d = _to_decimal(str(raw or "")) if raw else None
+            if d is None:
+                return signed_raw
+            step = Decimal("0.01")
+            q = format(d.quantize(step, ROUND_HALF_UP), "f").rstrip("0").rstrip(".")
+            if _ccy == "EUR":
+                return f"€{q}"
+            glyph = {"CHF": "CHF", "USD": "$"}.get(_ccy, _ccy)
+            return f"{glyph} {q}"
+
         rows.append(
             [
                 f"<b>{_e(r['symbol'])} — {act}</b> {act_pill}",
-                f"Entry zone <b>≈ {signed(r.get('entry_zone') or '-', row_ccy)}</b>",
+                f"Entry zone <b>≈ {_lvl(r.get('entry_zone'))}</b>",
                 f"Stop loss (sell if it falls here) <span class='down'>"
-                f"<b>{signed(r.get('stop') or '-', row_ccy)}</b>"
+                f"<b>{_lvl(r.get('stop'))}</b>"
                 + (f" ({_pct(stop, entry)})" if stop else "")
                 + "</span>",
                 f"First target (take profit) <span class='up'>"
-                f"<b>{signed(r.get('target_1') or '-', row_ccy)}</b>"
+                f"<b>{_lvl(r.get('target_1'))}</b>"
                 + (f" ({_pct(t1, entry)})" if t1 else "")
                 + "</span>",
                 f"Second target <span class='up'>"
-                f"<b>{signed(r.get('target_2') or '-', row_ccy)}</b>"
+                f"<b>{_lvl(r.get('target_2'))}</b>"
                 + (f" ({_pct(t2, entry)})" if t2 else "")
                 + "</span>",
                 f"Suggested size ≈ {_e(r.get('size_hint') or '-')} · "
