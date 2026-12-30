@@ -73,6 +73,7 @@ from skills.semifin.config import (
     load_watchlist_config,
     normalize_symbol,
 )
+from src.ccy import ccy_of, signed
 from src.db import (
     holding_write,
     holdings_list,
@@ -484,8 +485,8 @@ def _record(args: argparse.Namespace, side: str) -> int:
                     label = "buy" if side == "BUY" else "sell"
                     raise TradeError(
                         f"{label} would drive cash EUR below zero "
-                        f"({_fmt_amount(cash_now['EUR'])} -> "
-                        f"{_fmt_amount(after)}) - {hint}, or use --no-cash"
+                        f"(€{_fmt_amount(cash_now['EUR'])} -> "
+                        f"€{_fmt_amount(after)}) - {hint}, or use --no-cash"
                     )
                 updates["EUR"] = after
         elif note is not None and note.strip().startswith(CASH_TAG):
@@ -609,18 +610,17 @@ def _print_record(
 ) -> None:
     print(
         f"ok {row_id} {symbol} {side} {_fmt_amount(Decimal(qty_s))} @ "
-        f"{_fmt_amount(Decimal(price_s))} fee {_fmt_amount(Decimal(fee_s))} "
-        f"{ccy}"
+        f"{signed(Decimal(price_s), ccy)} fee {signed(Decimal(fee_s), ccy)}"
     )
     if rate is not None:
         print(f"fill converted to EUR at {_rate_str(rate)} {ccy}/EUR")
     if cash_str is not None:
         before, _sep, after = cash_str.partition("->")
-        print(f"cash EUR {before} -> {after}")
+        print(f"cash €{before} -> €{after}")
     else:
         print("cash untouched (--no-cash)")
     if net > 0:
-        print(f"position {symbol} {_fmt_amount(net)} @ {_fmt_amount(avg)} (FIFO)")
+        print(f"position {symbol} {_fmt_amount(net)} @ " f"{signed(avg, ccy)} (FIFO)")
     else:
         print(f"position {symbol} closed")
 
@@ -640,20 +640,19 @@ def _print_dry_run(
 ) -> None:
     print(
         f"would record: {symbol} {side} {_fmt_amount(Decimal(qty_s))} @ "
-        f"{_fmt_amount(Decimal(price_s))} fee {_fmt_amount(Decimal(fee_s))} "
-        f"{ccy}"
+        f"{signed(Decimal(price_s), ccy)} fee {signed(Decimal(fee_s), ccy)}"
     )
     if rate is not None:
         print(f"fill converted to EUR at {_rate_str(rate)} {ccy}/EUR")
     if eur_delta is not None:
         sign = "+" if eur_delta >= 0 else ""
-        print(f"cash EUR {sign}{_fmt_amount(eur_delta)} -> applied")
+        print(f"cash €{sign}{_fmt_amount(eur_delta)} -> applied")
     else:
         print("cash untouched (--no-cash)")
     if net > 0:
         print(
             f"position after: {symbol} {_fmt_amount(net)} @ "
-            f"{_fmt_amount(avg)} (FIFO)"
+            f"{signed(avg, ccy)} (FIFO)"
         )
     else:
         print("position after: closed")
@@ -726,7 +725,7 @@ def _undo_restore(row: dict) -> tuple[Decimal | None, str]:
         before = after - (qty * price - fee) * rate
     if before < 0:
         raise TradeError(
-            f"row {row['id']}: inconsistent cash tag ({_fmt_amount(after)}) - "
+            f"row {row['id']}: inconsistent cash tag (€{_fmt_amount(after)}) - "
             "cannot restore"
         )
     return before, "EUR"
@@ -770,8 +769,8 @@ def _undo(args: argparse.Namespace) -> int:
                 f"undo newest-first (newest entry: id {newest})"
             )
         qty = _fmt_amount(Decimal(str(entry["qty"])))
-        price = _fmt_amount(Decimal(str(entry["price"])))
         ccy = str(entry["currency"]).upper()
+        price = signed(Decimal(str(entry["price"])), ccy)
         detail = f"{symbol} {entry['side']} {qty} @ {price}"
         try:
             restore, ccy = _undo_restore(entry)
@@ -781,7 +780,7 @@ def _undo(args: argparse.Namespace) -> int:
         if args.dry_run:
             print(f"would remove: {detail}")
             print(
-                f"cash would be restored to {_fmt_amount(restore)}"
+                f"cash would be restored to {signed(restore, ccy)}"
                 if restore is not None
                 else "no cash tag on row - cash untouched"
             )
@@ -800,11 +799,11 @@ def _undo(args: argparse.Namespace) -> int:
             print(
                 f"warning: row {entry['id']} deleted but cash restore failed "
                 f"({e}) - set it by hand: trade.py cash {ccy} "
-                f"{_fmt_amount(restore)}"
+                f"{signed(restore, ccy)}"
             )
             return 0
         print(f"ok removed {entry['id']} {detail}")
-        print(f"cash {ccy} restored: {_fmt_amount(restore)}")
+        print(f"cash {ccy} restored: {signed(restore, ccy)}")
         return 0
     finally:
         conn.close()
@@ -831,13 +830,14 @@ def _set_cash(args: argparse.Namespace) -> int:
         )
     if args.dry_run:
         print(
-            f"would set cash {ccy} = {_fmt_amount(amount)} "
-            f"(was {_fmt_amount(amounts[ccy])})"
+            f"would set cash {ccy} = {signed(amount, ccy)} "
+            f"(was {signed(amounts[ccy], ccy)})"
         )
         print("(nothing written)")
         return 0
     update_depot_yaml(yaml_path, {ccy: amount}, _today_str())
-    print(f"ok cash {ccy} = {_fmt_amount(amount)} (was {_fmt_amount(amounts[ccy])})")
+    print(f"ok cash {ccy} = {signed(amount, ccy)} (was {signed(amounts[ccy], ccy)})")
+    return 0
     return 0
 
 
@@ -877,11 +877,12 @@ def _list(args: argparse.Namespace) -> int:
             return 0
         for r in rows:
             note = f"  {r['note']}" if r["note"] else ""
+            row_ccy = str(r["currency"])
             print(
                 f"{r['id']:>4}  {ts_local(str(r['ts']))}  {r['symbol']:<8}  "
                 f"{r['side']:<4}  {_fmt_amount(Decimal(str(r['qty'])))} @ "
-                f"{_fmt_amount(Decimal(str(r['price'])))}  fee "
-                f"{_fmt_amount(Decimal(str(r['fee'])))} {r['currency']}{note}"
+                f"{signed(Decimal(str(r['price'])), row_ccy)}  fee "
+                f"{signed(Decimal(str(r['fee'])), row_ccy)}{note}"
             )
         return 0
     finally:
@@ -920,18 +921,17 @@ def _show(args: argparse.Namespace) -> int:
         return 0
     stale = "stale" if state.stale else "fresh"
     print(f"as_of {state.as_of} ({stale})")
-    cash_txt = " / ".join(
-        f"{c} {_fmt_amount(v)}" for c, v in sorted(state.cash.items())
-    )
-    print(f"cash {cash_txt}")
+    cash_txt = " / ".join(f"€{v}" for _c, v in sorted(state.cash.items()))
+    print(f"cash EUR {cash_txt}")
     if not state.positions:
         print("positions: (none)")
     else:
         print("positions:")
         for p in state.positions:
+            p_ccy = ccy_of(p.symbol)
             print(
                 f"  {p.symbol:<8} qty {_fmt_amount(p.qty)} @ "
-                f"{_fmt_amount(p.avg_price)} (source={p.source})"
+                f"{signed(p.avg_price, p_ccy)} (source={p.source})"
             )
     return 0
 

@@ -68,6 +68,7 @@ from datetime import datetime as now_factory
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any, Final
 
+from src.ccy import ccy_of, signed
 from src.db import kv_get, money, to_money
 from src.risk import GateResult, is_loosened, parse_level
 from src.risk import check as risk_check
@@ -538,10 +539,11 @@ def size_hint(
         size = min(cap_value, cash_cap).quantize(Decimal("0.0001"))
         basis = (
             f"capped by max_add_pct {_fmt(max_pct * 100)}% of"
-            f" {_fmt(cap_value)} {quote} free capital"
+            f" {signed(_fmt(cap_value), quote)} free capital"
             f" ({_fmt(max_pct * 100)}% of the"
-            f" {_fmt(free)} {depot.currency.strip().upper()} free"
-            f" capital) and by {_fmt(cash_cap)} of cash held in {quote} (§8.1)"
+            f" {signed(_fmt(free), depot.currency.strip().upper())} free"
+            f" capital) and by {signed(_fmt(cash_cap), quote)} of cash held"
+            f" in {quote} (§8.1)"
             f"{stale_note}"
         )
         if size <= 0:
@@ -554,7 +556,7 @@ def size_hint(
         return note, None, ["sell:no-position"]
     basis = (
         f"SELL = exit of the current position (max = qty held, §8.1):"
-        f" {pos.qty} @ avg {pos.avg_price}"
+        f" {pos.qty} @ avg {signed(pos.avg_price, ccy_of(symbol))}"
     )
     return basis, str(pos.qty), []
 

@@ -112,8 +112,8 @@ def test_section_contains_chart_levels_and_table(tmp_path: Path):
     html = _section(tmp_path)
     assert html and proposal_anatomy.ANATOMY_MARKER in html
     assert "<svg" in html and "</svg>" in html
-    assert "Entry 48.68" in html and "Target 1 50.00" in html
-    assert "Stop 46.24" in html
+    assert "Entry €48.68" in html and "Target 1 €50.00" in html
+    assert "Stop €46.24" in html
     assert (
         'class="pill ok">= close</span><span class="pill ok">Target 1' in html
     )  # badge

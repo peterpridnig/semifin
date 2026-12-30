@@ -16,6 +16,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
 
+from src.ccy import signed
 from src.display_time import ts_local
 from src.schemas import DISCLAIMER, SUGGESTED_DISCLAIMER
 
@@ -118,7 +119,7 @@ def render(  # noqa: PLR0915, PLR0912 — one flat §8.2 rendering pass
     if action_size_line := _sizing_line(proposal):
         lines.append(action_size_line)
     if cash_eur is not None:
-        lines.append(f"cash (EUR, settled balance): **{_cash_str(cash_eur)} EUR**")
+        lines.append(f"cash (EUR, settled balance): **{signed(cash_eur, 'EUR')}**")
     lines.append("")
 
     lines.append("## Levels")
@@ -133,12 +134,13 @@ def render(  # noqa: PLR0915, PLR0912 — one flat §8.2 rendering pass
         )
         lines.append("")
     if proposal.get("entry_zone") is not None:
+        quote = quote_ccy(str(symbol))
         lines.append("| level | value |")
         lines.append("| --- | --- |")
-        lines.append(f"| entry_zone | {proposal.get('entry_zone')} |")
-        lines.append(f"| stop | {proposal.get('stop')} |")
+        lines.append(f"| entry_zone | {signed(proposal.get('entry_zone'), quote)} |")
+        lines.append(f"| stop | {signed(proposal.get('stop'), quote)} |")
         for i, target in enumerate(proposal.get("targets") or [], start=1):
-            lines.append(f"| target_{i} | {target} |")
+            lines.append(f"| target_{i} | {signed(target, quote)} |")
         if size := proposal.get("size_hint"):
             lines.append(f"| size_hint | {size} |")
     else:

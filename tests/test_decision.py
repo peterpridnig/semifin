@@ -583,7 +583,7 @@ def test_buy_offline_fx_only(cfg: dict) -> None:
     # cap = 146.5, convertible cash = 1465 → no flag, no mismatch.
     assert with_rate == "146.5"
     assert flags == []
-    assert "146.5 EUR free capital (10% of the 1465 EUR free capital)" in basis
+    assert "€146.5 free capital (10% of the €1465 free capital)" in basis
 
 
 def test_buy_free_capital_converts_same_fx_as_cash_cap(cfg: dict) -> None:
@@ -597,7 +597,7 @@ def test_buy_free_capital_converts_same_fx_as_cash_cap(cfg: dict) -> None:
     )
     assert size == "196.5"
     assert flags == []
-    assert "196.5 USD free capital (10% of the 1965 EUR free capital)" in basis
+    assert "$ 196.5 free capital (10% of the €1965 free capital)" in basis
 
 
 def test_buy_missing_fx_rate_excludes_cash_with_flag(cfg: dict) -> None:
@@ -608,7 +608,7 @@ def test_buy_missing_fx_rate_excludes_cash_with_flag(cfg: dict) -> None:
     basis, size, flags = size_hint("BUY", "INTC", "USD", depot, cfg)
     assert size == "150"
     assert flags == ["buy:fx-missing-cash"]
-    assert "150 USD free capital (10% of the 1500 EUR free capital)" in basis
+    assert "$ 150 free capital (10% of the €1500 free capital)" in basis
 
 
 def test_buy_single_currency_basis_unchanged(cfg: dict) -> None:
@@ -618,7 +618,7 @@ def test_buy_single_currency_basis_unchanged(cfg: dict) -> None:
     basis, size, flags = size_hint("BUY", "MXL", "EUR", depot, cfg)
     assert size == "150"
     assert flags == []
-    assert "150 EUR free capital (10% of the 1500 EUR free capital)" in basis
+    assert "€150 free capital (10% of the €1500 free capital)" in basis
 
 
 def test_fx_rate_unlocks_base_cash_in_foreign_quote(cfg: dict) -> None:
@@ -848,7 +848,7 @@ def test_renderer_full_document(
     for rule_id in ("R1", "R2", "R3", "R3b", "R4", "R5", "R6", "R7", "R8", "KS"):
         assert f"- {rule_id} [" in text
     assert "size_hint **150**" in text
-    assert "| entry_zone | 40.0 |" in text
+    assert "| entry_zone | $ 40.0 |" in text
     assert "- **news** (" in text  # headline + summary echo
     assert "- news source: https://example.com/a" in text
     assert DISCLAIMER in text  # verbatim schemas.DISCLAIMER at the end

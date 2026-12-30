@@ -104,11 +104,12 @@ def test_buy_happy_path_records_row_and_cash(
     )
     captured = capsys.readouterr()
     assert code == 0
-    # §7.2d: venue-quote price (USD auto-derived), EUR-only cash delta
-    assert captured.out.startswith("ok 1 MXL BUY 10 @ 58 fee 1.5 USD")
+    # §7.2d: venue-quote price (USD auto-derived), EUR-only cash delta;
+    # user request 2026-12-30: display money carries its currency sign
+    assert captured.out.startswith("ok 1 MXL BUY 10 @ $ 58.00 fee $ 1.50")
     assert "fill converted to EUR at 0.9 USD/EUR" in captured.out
     # 1500 - (10*58 + 1.50) * 0.9 = 976.65 (rate multiplies the whole delta)
-    assert "cash EUR 1500 -> 976.65" in captured.out
+    assert "cash €1500 -> €976.65" in captured.out
     rows = lab.rows("MXL")
     assert len(rows) == 1
     row = rows[0]
@@ -261,7 +262,7 @@ def test_buy_dry_run_writes_nothing(
     )
     captured = capsys.readouterr()
     assert code == 0
-    assert captured.out.startswith("would record: MXL BUY 10 @ 58")
+    assert captured.out.startswith("would record: MXL BUY 10 @ $ 58")
     assert "(nothing written)" in captured.out
     assert lab.yaml_text() == original_yaml
     assert lab.rows() == []
@@ -379,12 +380,12 @@ def test_sell_happy_path_fifo(lab: Lab, capsys: pytest.CaptureFixture[str]) -> N
     )
     captured = capsys.readouterr()
     assert code == 0
-    assert captured.out.startswith("ok 2 MXL SELL 4 @ 62.1 fee 1 USD")
+    assert captured.out.startswith("ok 2 MXL SELL 4 @ $ 62.10 fee $ 1.00")
     # seed left 976.65 (1500 - (580+1.5)*0.9); sell: 976.65 + (248.4-1)*0.9
     # = 1199.31 — rate multiplies the whole EUR delta (§7.2d)
     assert "fill converted to EUR at 0.9 USD/EUR" in captured.out
-    assert "cash EUR 976.65 -> 1199.31" in captured.out
-    assert "position MXL 6 @ 58 (FIFO)" in captured.out
+    assert "cash €976.65 -> €1199.31" in captured.out
+    assert "position MXL 6 @ $ 58 (FIFO)" in captured.out
     rows = lab.rows("MXL")
     assert len(rows) == 2
     assert rows[1]["side"] == "SELL"
@@ -449,10 +450,10 @@ def test_undo_newest_restores_cash(
     code = trade.main(["undo", "1", "--depot-yaml", lab.yaml, "--db", lab.db])
     captured = capsys.readouterr()
     assert code == 0
-    assert captured.out.startswith("ok removed 1 MXL BUY 10 @ 58")
+    assert captured.out.startswith("ok removed 1 MXL BUY 10 @ $ 58")
     # BUY before = after + (qty*price + fee)*rate = 976.65 + 523.35 = 1500
     # — the fx_rate=0.9 note tag is multiplied into the restore (§7.2d)
-    assert "cash EUR restored: 1500" in captured.out
+    assert "cash EUR restored: €1500.000" in captured.out
     assert lab.rows("MXL") == []
     assert original_cash not in lab.yaml_text()  # restored to 1500
     assert "  EUR: 1500\n" in lab.yaml_text()
@@ -516,7 +517,7 @@ def test_undo_dry_run(lab: Lab, capsys: pytest.CaptureFixture[str]) -> None:
     )
     captured = capsys.readouterr()
     assert code == 0
-    assert "would remove: MXL BUY 10 @ 58" in captured.out
+    assert "would remove: MXL BUY 10 @ $ 58" in captured.out
     assert "(nothing written)" in captured.out
     assert lab.yaml_text() == original
     assert len(lab.rows("MXL")) == 1
@@ -540,7 +541,7 @@ def test_cash_set_updates_yaml_and_as_of(
     )
     captured = capsys.readouterr()
     assert code == 0
-    assert captured.out.startswith("ok cash EUR = 2500.5 (was 1500)")
+    assert captured.out.startswith("ok cash EUR = €2500.50 (was €1500.00)")
     text = lab.yaml_text()
     assert "  EUR: 2500.5\n" in text
     assert "# Test fixture depot" in text  # comments intact
@@ -559,7 +560,7 @@ def test_cash_dry_run(lab: Lab, capsys: pytest.CaptureFixture[str]) -> None:
     )
     captured = capsys.readouterr()
     assert code == 0
-    assert "would set cash EUR = 99 (was 1500)" in captured.out
+    assert "would set cash EUR = €99 (was €1500.00)" in captured.out
     assert lab.yaml_text() == original
 
 
@@ -684,10 +685,10 @@ def test_buy_chf_fill_converts_at_offline_rate(
     )
     captured = capsys.readouterr()
     assert code == 0
-    assert captured.out.startswith("ok 1 AMS.SW BUY 2 @ 16.69 fee 1 CHF")
+    assert captured.out.startswith("ok 1 AMS.SW BUY 2 @ CHF 16.69 fee CHF 1")
     assert "fill converted to EUR at 1.1 CHF/EUR" in captured.out
     # 1500 - (2*16.69 + 1)*1.1 = 1500 - 37.818 = 1462.182 (ROUND_DOWN)
-    assert "cash EUR 1500 -> 1462.182" in captured.out
+    assert "cash €1500 -> €1462.182" in captured.out
     rows = lab.rows("AMS.SW")
     assert rows[0]["currency"] == "CHF"
     assert rows[0]["note"] == "cash=1462.182 | fx_rate=1.1 | nori chf fill"
@@ -715,7 +716,7 @@ def test_buy_fx_rate_override_echoed_in_note(
     assert code == 0
     assert "fill converted to EUR at 0.85 USD/EUR" in captured.out
     # 1500 - 58*0.85 = 1450.7
-    assert "cash EUR 1500 -> 1450.7" in captured.out
+    assert "cash €1500 -> €1450.7" in captured.out
     assert lab.rows("MXL")[0]["note"] == "cash=1450.7 | fx_rate=0.85"
 
 
@@ -807,5 +808,5 @@ def test_undo_chf_fill_restores_with_rate_math(
     assert code == 0
     # undoing the SELL restores its pre-fill balance = the post-BUY balance:
     # 1500 - (2*16.69)*1.1 = 1463.282 — the rate math must land exactly
-    assert "cash EUR restored: 1463.282" in captured.out
+    assert "cash EUR restored: €1463.282" in captured.out
     assert "  EUR: 1463.282\n" in lab.yaml_text()

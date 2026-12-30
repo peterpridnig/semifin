@@ -45,6 +45,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.styles import escape_html as _esc_html
 from scripts.styles import page_shell
+from src.ccy import ccy_of, signed
 from src.display_time import to_local, ts_local
 from src.schemas import DISCLAIMER
 
@@ -883,6 +884,7 @@ def _card_proposals_body(data: dict) -> str:
     )
     rows = []
     for r in open_rows:
+        row_ccy = ccy_of(str(r["symbol"]))
         entry = _to_decimal(str(r.get("entry_zone") or "")) or Decimal(0)
         stop = _to_decimal(str(r.get("stop") or ""))
         t1 = _to_decimal(str(r.get("target_1") or ""))
@@ -898,17 +900,17 @@ def _card_proposals_body(data: dict) -> str:
         rows.append(
             [
                 f"<b>{_e(r['symbol'])} — {act}</b> {act_pill}",
-                f"Entry zone <b>≈ {_e(str(r.get('entry_zone') or '-'))}</b>",
+                f"Entry zone <b>≈ {signed(r.get('entry_zone') or '-', row_ccy)}</b>",
                 f"Stop loss (sell if it falls here) <span class='down'>"
-                f"<b>{_e(str(r.get('stop') or '-'))}</b>"
+                f"<b>{signed(r.get('stop') or '-', row_ccy)}</b>"
                 + (f" ({_pct(stop, entry)})" if stop else "")
                 + "</span>",
                 f"First target (take profit) <span class='up'>"
-                f"<b>{_e(str(r.get('target_1') or '-'))}</b>"
+                f"<b>{signed(r.get('target_1') or '-', row_ccy)}</b>"
                 + (f" ({_pct(t1, entry)})" if t1 else "")
                 + "</span>",
                 f"Second target <span class='up'>"
-                f"<b>{_e(str(r.get('target_2') or '-'))}</b>"
+                f"<b>{signed(r.get('target_2') or '-', row_ccy)}</b>"
                 + (f" ({_pct(t2, entry)})" if t2 else "")
                 + "</span>",
                 f"Suggested size ≈ {_e(r.get('size_hint') or '-')} · "
@@ -942,8 +944,9 @@ def _card_depot(data: dict) -> str:
     body_parts: list[str] = []
     if headline_value:
         body_parts.append(
-            f"<div class='big'>{_e(_fmt_money(headline_value))}&nbsp;"
-            f"<span class='unit'>{_e(ccy)} total</span></div>"
+            "<div class='big'>"
+            + signed(_fmt_money(headline_value), ccy)
+            + "&nbsp;<span class='unit'>total</span></div>"
         )
     else:
         body_parts.append(
@@ -964,7 +967,7 @@ def _card_depot(data: dict) -> str:
     if base_cash:
         tiles.append(
             "<div class='num'><div class='label'>Cash available</div>"
-            "<div class='val'>" + _e(_fmt_money(base_cash)) + f" {_e(ccy)}</div></div>"
+            "<div class='val'>" + signed(_fmt_money(base_cash), ccy) + "</div></div>"
         )
     # §7.2d EUR-only cash display: foreign-currency cash legs are settled
     # into EUR at the offline §7 rate — no bare CHF/USD sums on user pages.
@@ -978,14 +981,14 @@ def _card_depot(data: dict) -> str:
             chunk
             for chunk in (
                 f"{qty} shares" if qty else "",
-                f"avg {_e(avg)}" if avg else "",
+                f"avg {signed(avg, ccy_of(sym))}" if avg else "",
                 f"priced {mark_ts[:10]}" if mark_ts else "",
             )
             if chunk
         )
         tiles.append(
             f"<div class='num'><div class='label'>{_e(sym)}</div>"
-            f"<div class='val'>{_e(_fmt_money(depot[k]))} {_e(ccy)}</div>"
+            f"<div class='val'>{signed(_fmt_money(depot[k]), ccy)}</div>"
             + (f"<div class='label'>{sub}</div>" if sub else "")
             + "</div>"
         )

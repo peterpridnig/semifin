@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.styles import escape_html
 from src.candles import candle_path, open_store
+from src.ccy import ccy_of, signed
 
 __all__ = [
     "ANATOMY_BARS",
@@ -150,14 +151,23 @@ def anatomy_section_html(data: dict[str, Any] | None) -> str | None:
     if not data or not (bars := data.get("bars")) or len(bars) < 2:
         return None
     try:
-        return _render(bars, data.get("levels") or [], data["newest_ts"])
+        return _render(
+            bars,
+            data.get("levels") or [],
+            data["newest_ts"],
+            str(data.get("symbol") or "?"),
+        )
     except Exception:  # render defect ⇒ omit the section, never break the page
         return None
 
 
 def _render(
-    bars: list[dict[str, Any]], levels: list[dict[str, Any]], newest_ts: str
+    bars: list[dict[str, Any]],
+    levels: list[dict[str, Any]],
+    newest_ts: str,
+    symbol: str = "?",
 ) -> str:
+    quote = ccy_of(symbol)
     lows = [Decimal(str(b["low"])) for b in bars]
     highs = [Decimal(str(b["high"])) for b in bars]
     plot_levels = [
@@ -227,8 +237,8 @@ def _render(
             f' stroke="{color}" stroke-width="1.6"{dash} opacity="0.85"/>'
         )
         parts.append(
-            f'<text x="{W - R + 30}" y="{yy + 4}" font-size="11"'
-            f' fill="{color}">{escape_html(label)} {_fmt(lv["value"])}</text>'
+            f'<text x="{W - R + 30}" y="{yy + 4}" font-size="11" fill="{color}">'
+            f"{escape_html(label)} {signed(_fmt(lv['value']), quote)}</text>"
         )
     parts.append("</svg>")
     table = _bars_table_html(bars, plot_levels)

@@ -57,6 +57,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.styles import escape_html, page_shell
+from src.ccy import signed
 from src.db import default_path
 from src.display_time import ts_local
 from src.proposal_render import quote_ccy as _quote_ccy_of
@@ -437,6 +438,21 @@ def _fmt(value: object, ndigits: int = 2) -> str:
     return format(d.quantize(Decimal(1).scaleb(-ndigits), ROUND_HALF_UP), "f")
 
 
+def fmt2s(value: object, ccy: str) -> str:
+    """2-dp level figure with its currency sign (€48.68 / CHF 16.69).
+
+    n/a stays bare; unparsable levels never get a currency attached
+    (§7.2d — signs attach to money, not to placeholders)."""
+    d = _dec(value)
+    if d is None:
+        return _fmt(value)
+    return (
+        signed(_fmt(value), ccy).replace(" ", "\u00a0")  # €48.6750 quantized already
+        if ccy.upper() != "EUR"
+        else f"€{_fmt(value)}"
+    )
+
+
 def _qty(value: object) -> str:
     d = _dec(value)
     return "n/a" if d is None else format(d, "f")
@@ -567,11 +583,14 @@ def _pct_change(entry: Decimal | None, level: Decimal | None) -> str:
 def _levels_table_html(p: ParsedProposal) -> str:
     rows: list[tuple[str, str]] = []
     if p.entry_zone:
-        rows.append(("entry_zone", p.entry_zone))
+        rows.append(("entry_zone", fmt2s(p.entry_zone, p.quote_ccy)))
     if p.stop:
-        rows.append(("stop", p.stop))
+        rows.append(("stop", fmt2s(p.stop, p.quote_ccy)))
     if p.targets:
-        rows.extend((f"target_{i}", t) for i, t in enumerate(p.targets, start=1))
+        rows.extend(
+            (f"target_{i}", fmt2s(t, p.quote_ccy))
+            for i, t in enumerate(p.targets, start=1)
+        )
     if p.size_hint:
         rows.append(("size_hint", p.size_hint))
     if not rows:
@@ -628,27 +647,23 @@ def ladder_html(p: ParsedProposal) -> str:
     for i, t in enumerate(targets, start=1):
         cls = "t1" if i == 1 else "t2"
         li.append(
-            f'<li class="{cls}"><span class="price">{fmt2(t)}</span>'
+            f'<li class="{cls}"><span class="price">{fmt2s(t, d["quote_ccy"])}</span>'
             f" 🎯 Target {i}"
             f'<span class="tag">{_pct_change(entry, t)} vs entry'
             " · take profit here</span></li>"
         )
     if entry is not None:
-        tag = (
-            ""
-            if d["quote_ccy"] == "EUR"
-            else f' · {escape_html(str(d["quote_ccy"]))} venue quote'
-        )
+        tag = "" if d["quote_ccy"] == "EUR" else " venue quote"
         li.append(
-            f'<li class="en"><span class="price">{fmt2(entry)}</span>'
+            f'<li class="en"><span class="price">{fmt2s(entry, d["quote_ccy"])}</span>'
             " 🟦 Entry zone"
             '<span class="tag">buy "around here" — not one exact price'
             f"{tag}</span></li>"
         )
     if d["stop"] is not None:
         li.append(
-            f'<li class="st"><span class="price">{fmt2(d["stop"])}</span>'
-            " 🛑 Stop loss"
+            f'<li class="st"><span class="price">'
+            f"{fmt2s(d['stop'], d['quote_ccy'])}</span> 🛑 Stop loss"
             f'<span class="tag">{_pct_change(entry, d["stop"])}'
             " · exit and accept a small loss</span></li>"
         )
@@ -716,6 +731,7 @@ def _derivations_html(p: ParsedProposal) -> str:
         p.size_hint or None,
         p.confidence or None,
     )
+    qccy = str(d.get("quote_ccy") or "EUR")
     num_cards: list[str] = [
         (
             '<div class="num"><div class="label">Position size (shares,'
@@ -725,17 +741,18 @@ def _derivations_html(p: ParsedProposal) -> str:
         (
             '<div class="num"><div class="label">Risk unit (entry - stop,'
             ' per share)</div><div class="val">'
-            f'{escape_html(_fmt(d["risk_unit"]))}</div></div>'
+            f'{escape_html(fmt2s(d["risk_unit"], qccy))}</div></div>'
         ),
         (
             '<div class="num"><div class="label">Risk capital (money at risk'
             ' to the stop)</div><div class="val">'
-            f'{escape_html(_fmt(d["risk_capital"]))}</div></div>'
+            f'{escape_html(fmt2s(d["risk_capital"], qccy))}</div></div>'
         ),
         (
             '<div class="num"><div class="label">Reward capital (target 1)'
             "</div>"
-            f'<div class="val">{escape_html(_fmt((d["reward_capital"] or [None])[0]))}'
+            f'<div class="val">'
+            f"{escape_html(fmt2s((d['reward_capital'] or [None])[0], qccy))}"
             "</div></div>"
         ),
         (
