@@ -133,14 +133,35 @@ def render(  # noqa: PLR0915, PLR0912 — one flat §8.2 rendering pass
             f"Sizing._"
         )
         lines.append("")
+    if action == "SELL" and proposal.get("entry_zone") is not None:
+        # SELL legend: the keys above are exit semantics, not BUY-ladder
+        # semantics — say so once, right under the table.
+        lines.append(
+            "_SELL reading: **exit_zone** = suggested exit fill zone "
+            "(nearest brief level); **floor** = worse-case sensible fill "
+            "(-5%); **upside** = resistances above - only reached if the "
+            "downside call proves wrong._"
+        )
+        lines.append("")
     if proposal.get("entry_zone") is not None:
         quote = quote_ccy(str(symbol))
         lines.append("| level | value |")
         lines.append("| --- | --- |")
-        lines.append(f"| entry_zone | {signed(proposal.get('entry_zone'), quote)} |")
-        lines.append(f"| stop | {signed(proposal.get('stop'), quote)} |")
-        for i, target in enumerate(proposal.get("targets") or [], start=1):
-            lines.append(f"| target_{i} | {signed(target, quote)} |")
+        if action == "SELL":
+            # SELL display relabel (user-approved): the BUY ladder keys are
+            # misleading on an exit page — the storage keys stay canonical
+            # (entry_zone/stop/targets); only the table headers change.
+            lines.append(f"| exit_zone | {signed(proposal.get('entry_zone'), quote)} |")
+            lines.append(f"| floor | {signed(proposal.get('stop'), quote)} |")
+            for i, target in enumerate(proposal.get("targets") or [], start=1):
+                lines.append(f"| upside_{i} | {signed(target, quote)} |")
+        else:
+            lines.append(
+                f"| entry_zone | {signed(proposal.get('entry_zone'), quote)} |"
+            )
+            lines.append(f"| stop | {signed(proposal.get('stop'), quote)} |")
+            for i, target in enumerate(proposal.get("targets") or [], start=1):
+                lines.append(f"| target_{i} | {signed(target, quote)} |")
         if size := proposal.get("size_hint"):
             lines.append(f"| size_hint | {size} |")
     else:

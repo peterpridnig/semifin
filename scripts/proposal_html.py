@@ -265,6 +265,27 @@ def _dec_unsign(text: str) -> str | None:
     return f"{m.group('sign') or ''}{amount}" if amount else None
 
 
+def _canonical_level_keys(levels: dict[str, str]) -> dict[str, str]:
+    """Map SELL display keys (exit_zone/floor/upside_N) to canonical names.
+
+    The markdown renderer (src.proposal_render) labels a SELL's levels
+    exit_zone/floor/upside_i so the page reads as an exit, not a BUY
+    ladder; this parser accepts both spellings and always yields the
+    canonical BUY-shaped keys the derivation chain consumes. Numbered
+    display keys win over canonical ones when both appear (same rule as
+    src.decision._canonical_levels); nothing is invented — a key only
+    renamed when actually supplied.
+    """
+    aliases = {"exit_zone": "entry_zone", "floor": "stop"}
+    out: dict[str, str] = {}
+    for key, value in levels.items():
+        m = re.fullmatch(r"upside_(\d+)", key)
+        canonical = f"target_{m.group(1)}" if m is not None else aliases.get(key, key)
+        if canonical not in out:
+            out[canonical] = value
+    return out
+
+
 def _md_table(md: str, header: str) -> list[tuple[str, str]]:
     """Rows of the markdown table whose header's first cell is ``header``."""
     rows: list[tuple[str, str]] = []
@@ -319,6 +340,11 @@ class ParsedProposal:
         self.score: str = m.group("score") if m else ""
         self.confidence: str = m.group("conf") if m else ""
         levels = dict(_md_table(md, "level"))
+        # S21-style canonicalization: SELL pages spell the same keys
+        # exit_zone/floor/upside_N (display relabel); BUY keeps
+        # entry_zone/stop/target_N. Internally everything is canonical —
+        # arithmetic below never branches on the display spelling.
+        levels = _canonical_level_keys(levels)
         self.entry_zone: str = levels.get("entry_zone", "")
         self.stop: str = levels.get("stop", "")
         self.targets: list[str] = sorted(
@@ -611,14 +637,17 @@ def _pct_change(entry: Decimal | None, level: Decimal | None) -> str:
 
 
 def _levels_table_html(p: ParsedProposal) -> str:
+    is_sell = p.action == "SELL"
     rows: list[tuple[str, str]] = []
     if p.entry_zone:
-        rows.append(("entry_zone", fmt2s(p.entry_zone, p.quote_ccy)))
+        rows.append(
+            ("exit_zone" if is_sell else "entry_zone", fmt2s(p.entry_zone, p.quote_ccy))
+        )
     if p.stop:
-        rows.append(("stop", fmt2s(p.stop, p.quote_ccy)))
+        rows.append(("floor" if is_sell else "stop", fmt2s(p.stop, p.quote_ccy)))
     if p.targets:
         rows.extend(
-            (f"target_{i}", fmt2s(t, p.quote_ccy))
+            (f"upside_{i}" if is_sell else f"target_{i}", fmt2s(t, p.quote_ccy))
             for i, t in enumerate(p.targets, start=1)
         )
     if p.size_hint:
@@ -639,6 +668,13 @@ def _levels_table_html(p: ParsedProposal) -> str:
             f"<p>Per-share figures are the <b>{escape_html(p.quote_ccy)}</b> "
             "venue quote — the EUR cash paid is converted at the offline "
             "§7 rate (§7.2d); the account balance itself is EUR.</p>"
+        )
+    if is_sell:
+        ccy_note += (
+            "<p><em>SELL reading: “exit_zone” is the suggested exit fill "
+            "zone (nearest brief level); “floor” is the worse-case sensible "
+            "fill (-5% below it); “upside_1/2” are resistances above - only "
+            "reached if the downside call proves wrong.</em></p>"
         )
     trs = "\n".join(
         f'<tr><th>{escape_html(k)}</th><td class="mono">{escape_html(v)}</td></tr>'
@@ -672,31 +708,61 @@ def ladder_html(p: ParsedProposal) -> str:
         p.confidence or None,
     )
     entry = d["entry"]
+    is_sell = p.action == "SELL"
     li: list[str] = []
     targets = d["targets_dec"]
     for i, t in enumerate(targets, start=1):
         cls = "t1" if i == 1 else "t2"
+        label = f"Upside {i}" if is_sell else f"Target {i}"
+        tag = (
+            "resistance above — reached only if the downside call is wrong"
+            if is_sell
+            else "take profit here"
+        )
         li.append(
             f'<li class="{cls}"><span class="price">{fmt2s(t, d["quote_ccy"])}</span>'
-            f" 🎯 Target {i}"
-            f'<span class="tag">{_pct_change(entry, t)} vs entry'
-            " · take profit here</span></li>"
+            f" 🎯 {label}"
+            + (
+                f'<span class="tag">{_pct_change(entry, t)} vs exit_zone'
+                f" · {tag}</span></li>"
+                if is_sell
+                else f'<span class="tag">{_pct_change(entry, t)} vs entry'
+                f" · {tag}</span></li>"
+            )
         )
     if entry is not None:
         tag = "" if d["quote_ccy"] == "EUR" else " venue quote"
-        li.append(
-            f'<li class="en"><span class="price">{fmt2s(entry, d["quote_ccy"])}</span>'
-            " 🟦 Entry zone"
-            '<span class="tag">buy "around here" — not one exact price'
-            f"{tag}</span></li>"
-        )
+        if is_sell:
+            li.append(
+                f'<li class="en"><span class="price">'
+                f'{fmt2s(entry, d["quote_ccy"])}</span>'
+                " 🔻 Exit zone"
+                '<span class="tag">sell "around here" — not one exact price'
+                f"{tag}</span></li>"
+            )
+        else:
+            li.append(
+                f'<li class="en"><span class="price">'
+                f'{fmt2s(entry, d["quote_ccy"])}</span>'
+                " 🟦 Entry zone"
+                '<span class="tag">buy "around here" — not one exact price'
+                f"{tag}</span></li>"
+            )
     if d["stop"] is not None:
-        li.append(
-            f'<li class="st"><span class="price">'
-            f"{fmt2s(d['stop'], d['quote_ccy'])}</span> 🛑 Stop loss"
-            f'<span class="tag">{_pct_change(entry, d["stop"])}'
-            " · exit and accept a small loss</span></li>"
-        )
+        if is_sell:
+            li.append(
+                f'<li class="st"><span class="price">'
+                f"{fmt2s(d['stop'], d['quote_ccy'])}</span> ⬇ Floor"
+                f'<span class="tag">{_pct_change(entry, d["stop"])}'
+                " · worse-case sensible fill</span></li>"
+            )
+        else:
+            li.append(
+                f'<li class="st"><span class="price">'
+                f"{fmt2s(d['stop'], d['quote_ccy'])}</span> 🛑 Stop loss"
+                f'<span class="tag">{_pct_change(entry, d["stop"])}'
+                " · exit and accept a small loss</span></li>"
+            )
     return f'<ul class="ladder">{"".join(li)}</ul>' if li else ""
 
 
@@ -751,6 +817,100 @@ def _risks_citations_html(p: ParsedProposal) -> str:
     return "\n".join(out)
 
 
+def _avg_cost_of(p: ParsedProposal) -> Decimal | None:
+    """Avg cost from the §8.1 SELL rationale sentence: "…: 36 @ avg $ 57.47".
+
+    The rationale is the proposal's own sizing statement (§8.2) — parsed,
+    never recomputed; None when absent or unparsable (card then renders
+    n/a for the cost rows).
+    """
+    m = re.search(r"@ avg\s*(?:€|\$|CHF)?\s*([0-9][0-9,]*(?:\.[0-9]+)?)", p.rationale)
+    return _dec(m.group(1)) if m else None
+
+
+def _exit_derivations_html(p: ParsedProposal, d: dict[str, object], qccy: str) -> str:
+    """Derivation card for SELL: exit arithmetic, not BUY risk arithmetic.
+
+    Every input is the proposal's own (§12): qty = size_hint, exit zone =
+    entry_zone, avg cost from the §8.1 rationale sentence. Proceeds and
+    the cost-vs-exit delta are the only arithmetic added; BUY-style risk
+    capital / reward-to-risk rows are dropped (they describe BUY risk,
+    not exit risk).
+    """
+    qty = d.get("qty")
+    exit_zone = d.get("entry")
+    avg = _avg_cost_of(p)
+    proceeds: Decimal | None = (
+        qty * exit_zone
+        if isinstance(qty, Decimal) and isinstance(exit_zone, Decimal)
+        else None
+    )
+    per_share_delta: Decimal | None = (
+        exit_zone - avg
+        if isinstance(exit_zone, Decimal) and isinstance(avg, Decimal)
+        else None
+    )
+    pct_delta: str | None = (
+        _pct_change(avg, exit_zone)
+        if isinstance(avg, Decimal) and isinstance(exit_zone, Decimal)
+        else None
+    )
+    cards: list[tuple[str, str]] = [
+        (
+            "Position size (shares held, exited whole per §8.1)",
+            _qty(qty),
+        ),
+        (
+            "Avg cost of the held lot",
+            "n/a" if avg is None else fmt2s(avg, qccy),
+        ),
+        (
+            "Exit zone",
+            "n/a" if exit_zone is None else fmt2s(exit_zone, qccy),
+        ),
+        (
+            "Proceeds at the exit zone",
+            "n/a" if proceeds is None else fmt2s(proceeds, qccy),
+        ),
+        (
+            "Cost vs exit zone (per share)",
+            "n/a" if per_share_delta is None else fmt2s(per_share_delta, qccy),
+        ),
+        (
+            "Cost vs exit zone (%)",
+            pct_delta or "n/a",
+        ),
+        (
+            "Confidence as % of the proposal's own value",
+            str(d.get("confidence_pct") or "n/a"),
+        ),
+    ]
+    num_cards = [
+        '<div class="num"><div class="label">'
+        f'{escape_html(label)}</div><div class="val">'
+        f"{escape_html(val)}</div></div>"
+        for label, val in cards
+    ]
+    label_html = '<p><span class="pill info">' + escape_html(DATA_LABEL) + "</span></p>"
+    ccy_clause = (
+        "money in the venue quote"
+        if qccy == "EUR"
+        else f"money in the {escape_html(qccy)} venue quote"
+    )
+    return (
+        '<div class="card"><h2>Derivations</h2>'
+        f"{label_html}"
+        f'<div class="numbers">{"".join(num_cards)}</div>'
+        "<p>Exit arithmetic: qty = the held position (size_hint); proceeds ="
+        f" qty x exit zone, {ccy_clause}; the cash credited to the account is"
+        " EUR (§7.2d) — converted at the offline rate noted in the trade"
+        " note. The `size_hint` sentence in the proposal text is always the"
+        " authoritative statement. If a figure shows <em>n/a</em>, the"
+        " proposal carries no such number.</p>"
+        "</div>"
+    )
+
+
 def _derivations_html(p: ParsedProposal) -> str:
     d = derive_metrics(
         p.action,
@@ -762,6 +922,8 @@ def _derivations_html(p: ParsedProposal) -> str:
         p.confidence or None,
     )
     qccy = str(d.get("quote_ccy") or "EUR")
+    if p.action == "SELL":
+        return _exit_derivations_html(p, d, qccy)
     num_cards: list[str] = [
         (
             '<div class="num"><div class="label">Position size (shares,'

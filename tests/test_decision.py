@@ -854,6 +854,34 @@ def test_renderer_full_document(
     assert DISCLAIMER in text  # verbatim schemas.DISCLAIMER at the end
 
 
+def test_renderer_sell_relabels_levels_sell_reading_legend(
+    cfg: dict, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SELL display relabel: exit_zone/floor/upside_i + one legend line.
+
+    Storage keys stay canonical (entry_zone/stop/targets) — the schema and
+    DB contract never see the display spelling; only the markdown table
+    headers change and the §-reading legend explains them.
+    """
+    out, gates, briefs = _buy_proposal(cfg, conn)
+    out["action"] = "SELL"
+    out["size_hint"] = "36"
+    out["rationale"] = (
+        "deterministic floor (§6.3): score -0.152 → SELL; "
+        "SELL = exit of the current position (max = qty held, §8.1): "
+        "36 @ avg $ 57.47"
+    )
+    text = render(out, gates, briefs)
+    assert "| exit_zone |" in text and "| floor |" in text
+    assert "| upside_1 |" in text and "| target_1 |" not in text
+    assert "| entry_zone |" not in text and "| stop |" not in text
+    assert "SELL reading" in text
+    # BUY rendering keeps the canonical ladder and no legend
+    buy_text = render(out | {"action": "BUY", "size_hint": "150"}, gates, briefs)
+    assert "| entry_zone |" in buy_text and "| exit_zone |" not in buy_text
+    assert "SELL reading" not in buy_text
+
+
 def test_renderer_embeds_proposal_id_line(
     cfg: dict, conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:

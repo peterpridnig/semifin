@@ -545,3 +545,81 @@ def test_render_html_carries_back_to_hub_button():
     # the published proposal page must never miss the back-to-hub button
     html = proposal_html.render_html(FIXTURE_MD)
     assert 'class="back-btn" href="index.html"' in html
+
+
+# --------------------------------------------- SELL exit-semantics display
+
+
+SELL_MD = (
+    FIXTURE_MD.replace("IFX.DE", "INTC")
+    .replace(
+        "**Action:** BUY · score 0.18200 · confidence 0.3667",
+        "**Action:** SELL · score -0.15250 · confidence 0.5",
+    )
+    .replace(
+        "deterministic floor (§6.3): score +0.182 → BUY; capped by max_add_pct 10%\n"
+        "of 150 EUR free capital (§8.1)",
+        "deterministic floor (§6.3): score -0.152 → SELL; SELL = exit of the "
+        "current position (max = qty held, §8.1): 36 @ avg $ 57.47",
+    )
+    .replace("| entry_zone | 48.6750 |", "| exit_zone | 56.87 |")
+    .replace("| stop | 46.2412 |", "| floor | 54.03 |")
+    .replace("| target_1 | 50.00 |", "| upside_1 | 58.80 |")
+    .replace("| target_2 | 49.22 |", "| upside_2 | 63.06 |")
+    .replace("| size_hint | 150 |", "| size_hint | 36 |")
+)
+
+
+def test_parse_sell_markdown_exit_aliases_map_to_canonical_keys():
+    p = proposal_html.parse_proposal_markdown(SELL_MD)
+    assert p.action == "SELL"
+    assert p.entry_zone == "56.87"  # exit_zone alias renamed, nothing invented
+    assert p.stop == "54.03"
+    assert p.targets == ["58.80", "63.06"]
+    assert p.size_hint == "36"
+    # BUY spelling still round-trips (fixture unchanged)
+    buy = proposal_html.parse_proposal_markdown(FIXTURE_MD)
+    assert buy.entry_zone == "48.6750" and buy.targets == ["50.00", "49.22"]
+
+
+def test_render_sell_html_relabels_ladder_and_levels_table():
+    html = proposal_html.render_html(SELL_MD)
+    # the BUY labels never appear on a SELL page's price map
+    assert "Entry zone" not in html and "Stop loss" not in html
+    assert "Exit zone" in html and "Floor" in html and "Upside 1" in html
+    assert "vs exit_zone" in html
+    assert "exit_zone" in html and "upside_1" in html and "floor" in html
+    # the SELL legend explains the exit semantics once
+    assert "SELL reading" in html
+    # BUY page keeps its labels and carries no legend
+    buy_html = proposal_html.render_html(FIXTURE_MD)
+    assert "Entry zone" in buy_html and "Exit zone" not in buy_html
+    assert "SELL reading" not in buy_html
+
+
+def test_render_sell_html_derivations_are_exit_arithmetic():
+    html = proposal_html.render_html(SELL_MD)
+    # exit metrics replace the BUY risk table
+    assert "Proceeds at the exit zone" in html
+    assert "Avg cost of the held lot" in html
+    assert "Cost vs exit zone (%)" in html
+    assert "Risk capital" not in html and "Risk unit" not in html
+    assert "Reward-to-risk" not in html
+    assert "floor of size / entry" not in html
+    # numbers: avg 57.47, exit 56.87 → delta -0.60 (-1.04%); proceeds 36×56.87
+    assert "$\u00a02047.32" in html or "2047.32" in html
+    assert "$\u00a0-0.60" in html or "-0.60" in html
+    assert "-1.04%" in html
+    # BUY page keeps its risk arithmetic
+    buy_html = proposal_html.render_html(FIXTURE_MD)
+    assert "Risk capital" in buy_html and "Reward-to-risk" in buy_html
+
+
+def test_render_sell_html_missing_avg_cost_renders_na():
+    md = SELL_MD.replace(
+        " (max = qty held, §8.1): 36 @ avg $ 57.47", " (max = qty held, §8.1)"
+    )
+    html = proposal_html.render_html(md)
+    assert html.count(">n/a</div>") >= 3  # avg/Δ rows degrade, exit rows stay
+    assert "Exit zone" in html
+    assert "2047.32" in html  # qty × exit zone still derivable
