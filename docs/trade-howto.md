@@ -2,7 +2,7 @@
 
 Record your broker fills so proposals stay depot-aware. This is a **journal**:
 it never places orders — you trade at your broker as always, then log what
-happened. Every command below assumes you are on mini (or ask HAL / an agent
+happened. Every command below assumes you are on mini (or ask NORI / an agent
 session to run it there).
 
 **One currency: EUR (§7.2d).** The account carries a single EUR cash balance.
@@ -112,7 +112,7 @@ record it again with the rate you got from your broker via `--fx-rate`.
 Proposals and every user-facing page state cash in EUR only; per-share
 levels show the venue quote with a tag when it is not EUR.
 
-## 8. Let HAL (the bot) do it for you
+## 8. Let NORI (the bot) do it for you
 
 One line in the chat; nothing interactive, safe to pipe:
 
@@ -120,9 +120,9 @@ One line in the chat; nothing interactive, safe to pipe:
     ~/semifin/.venv/bin/python ~/semifin/scripts/trade.py buy MXL 100 58.35 --fee 1.95
 
 No `--currency` needed — the price is the venue quote (USD here for MXL),
-the cash line comes back in EUR automatically. HAL quotes back the
+the cash line comes back in EUR automatically. NORI quotes back the
 `ok ...` / `error: ...` line. For anything bigger than a straightforward
-fill, HAL will first show you the `--dry-run` output.
+fill, NORI will first show you the `--dry-run` output.
 
 ## Reference: every subcommand
 
@@ -139,7 +139,7 @@ fill, HAL will first show you the `--dry-run` output.
 
 The depot lives per machine (`data/state.db` + `config/depot.yaml` are
 git-ignored) — this repo checkout and mini each have their own copy, and
-HAL reads mini's. Record every fill **on mini** (that is the one HAL and
+NORI reads mini's. Record every fill **on mini** (that is the one NORI and
 the production loop see); if you also ran a fill locally, replay the same
 commands on mini or vice versa. One caveat when replaying: row ids differ
 between hosts and `undo` is newest-row-only per host.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Standalone OpenPaw chat client (SemiFin workspace) — Discord-style terminal chat.
 
-Talks to the OpenPaw AI assistant (HAL) local chat server on raspi0-opeter
+Talks to the OpenPaw AI assistant (NORI) local chat server on raspi0-opeter
 (127.0.0.1:8765 there) through an SSH tunnel; this workspace's local side of
 the tunnel is TCP 18765 by default. Fully self-contained: no imports or state
 from the openpaw project, the bot database is not touched. Ported from the
@@ -276,7 +276,7 @@ def _chat(sock: socket.socket) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Standalone terminal chat with OpenPaw (HAL, the OpenPaw AI on raspi0-opeter).",
+        description="Standalone terminal chat with OpenPaw (NORI, the OpenPaw AI on raspi0-opeter).",
     )
     parser.add_argument(
         "--host",

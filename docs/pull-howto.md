@@ -1,6 +1,6 @@
 # Pull HOWTO — read-only access to the SemiFin state DB (S12c, §5.3)
 
-Audience: AI assistants (e.g. HAL on `raspi0-opeter`) that pull research-side
+Audience: AI assistants (e.g. NORI on `raspi0-opeter`) that pull research-side
 results from this workspace over SSH (`elvwatt`). Pull-only: nothing is
 pushed automatically (§5.3). Everything below is **read-only** — the DB is
 the running supervisor's state, the user alone executes trades.
@@ -280,7 +280,7 @@ nothing; never feed these back as briefs/proposals.
 
 ## Digest runlist — "what has been happening lately?" (twice daily)
 
-Ordered sequence for a pulling assistant (e.g. HAL) that composes a
+Ordered sequence for a pulling assistant (e.g. NORI) that composes a
 **once/twice-daily brief for the user** from DB facts only: how the
 watchlist is moving, what the news said, the sector view, whether
 proposals appeared, and whether the system is healthy. Run each

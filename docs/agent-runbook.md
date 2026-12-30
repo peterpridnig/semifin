@@ -2,7 +2,7 @@
 
 A compact how-to for starting/stopping/observing the SemiFin agent pair, usable by humans or another agent.
 All commands assume repo root `/home/peter/ai/semifin` and the venv (`.venv/bin/python`).
-Everything below is **read-only / proposals-only**: no order placement exists anywhere; push to HAL stays off until opted in. Not financial advice.
+Everything below is **read-only / proposals-only**: no order placement exists anywhere; push to NORI stays off until opted in. Not financial advice.
 
 ## 0. Current state — what is live (update 2026-12-25)
 
@@ -17,7 +17,7 @@ from after any interruption (re-check with §7 liveness + `status`):
 | Cadences live | market 30 min/symbol, news hourly, sector 2 h, scout daily |
 | DB | `data/state.db` — briefs 34 market / 2 news / 2 sector, proposals 3, dead-letter 51 (all historical, pre-fix) |
 | Model | `glm-5.3-flash:cloud` (tier B) / `glm-5.3:cloud` (tier A) via local ollama |
-| Push to HAL | **off** (opt-in only) |
+| Push to NORI | **off** (opt-in only) |
 
 If the loop is dead: restart with §1(b); if it hung (closed sockets, 0 % CPU)
 it may predate the 2026-12-25 yfinance socket-timeout fix — check
@@ -100,7 +100,7 @@ tmux kill-session -t semifin
 `status` output includes:
 
 - `paused: yes/no`
-- `push_enabled: yes/no` (HAL delivery must be opted-in via `cfg.PUSH` or `kv push_enabled`)
+- `push_enabled: yes/no` (NORI delivery must be opted-in via `cfg.PUSH` or `kv push_enabled`)
 - `budget: used=N/HH` — hourly LLM-call budget for this wall-clock hour (key `budget_llm_calls_YYYYMMDDHH`)
 - `scout_last_run` — last scout deep-dive (`YYYY-MM-DD` or `-`)
 - `timers:` per-agent cadence, last-run, misses, and due-state
@@ -256,7 +256,7 @@ The agent answers with grounded tool data, exact decimal money, and ends with
 - "Did any agent miss its timer more than twice?" (→ `dead_letter` / miss counters)
 - "What was the last heartbeat from the SECTOR agent?"
 - "What happened at the last watchlist hash change?" (→ roster edits at wave boundaries)
-- "Is push to HAL enabled or is everything pull-only right now?"
+- "Is push to NORI enabled or is everything pull-only right now?"
 - "Show the last five tool calls and their arguments." (→ logs/tool_calls.jsonl)
 - "How expensive were the recent LLM hops?" (→ logs/llm_calls.jsonl, chars + tier)
 - "When did the scout last run and was it inside its 24 h cap?"
@@ -329,9 +329,9 @@ prompt (or `--loop`) is waiting; no separate liveness concept applies.
   feeds) on their first cycles; `chat.py` hits local ollama. Switch presets
   via `src.db.open(...)` + `apply_budget_preset` (see §9 recipes) or edit
   `config/watchlist.yaml` `budget_preset:`.
-- **Push to HAL is off by default**: briefs/proposals remain pull-only until you set `push_enabled: yes` (cfg `PUSH` or kv key). Fire discipline never depends on this flag.
+- **Push to NORI is off by default**: briefs/proposals remain pull-only until you set `push_enabled: yes` (cfg `PUSH` or kv key). Fire discipline never depends on this flag.
 - **roster changes** (edit `config/watchlist.yaml`) are picked up at the next wave boundary; additions trigger a warmup ingest (network), removals retire the symbol cleanly.
-- **Clock-blind supervisor (S26, "Option C")**: MARK waves and PROPOSAL emission run by wall clock 24/7 — no venue/calendar gates. A proposal can be born at any hour (HAL's timing analysis measured ~79% out-of-session birth — a property, not a fault); a night row's entry zone can gap stale by the open. Governance is the §8 supersede chain (only the newest row counts, refreshed within the hour) + the Lapsed-Window Playbook. `calendar:` in watchlist.yaml is documentation-only (no gate reads it); `run-once proposal --force-stale` forces fresh assembly on stale briefs (pre-S23 freshness bypass, unchanged).
+- **Clock-blind supervisor (S26, "Option C")**: MARK waves and PROPOSAL emission run by wall clock 24/7 — no venue/calendar gates. A proposal can be born at any hour (NORI's timing analysis measured ~79% out-of-session birth — a property, not a fault); a night row's entry zone can gap stale by the open. Governance is the §8 supersede chain (only the newest row counts, refreshed within the hour) + the Lapsed-Window Playbook. `calendar:` in watchlist.yaml is documentation-only (no gate reads it); `run-once proposal --force-stale` forces fresh assembly on stale briefs (pre-S23 freshness bypass, unchanged).
 
 ## 9. Questions over DB-stored agent output (briefs database)
 

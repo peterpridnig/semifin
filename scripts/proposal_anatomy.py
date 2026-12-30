@@ -13,7 +13,7 @@ contract — never ingests, never touches yfinance, no LLM, no network).
 Every failure mode (missing store, empty store, unreadable rows, guard
 rejection, render defect) degrades to ``None`` — the explainer page simply
 omits the section and never degrades below pre-anatomy behavior (the push,
-envelope, pub filename and HAL flow are untouched).
+envelope, pub filename and NORI flow are untouched).
 
 Anatomy data is presentation support only: the proposal's own numbers
 remain the authoritative record; the levels are *matched* to bars by exact

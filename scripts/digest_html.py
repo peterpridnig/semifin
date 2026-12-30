@@ -473,7 +473,7 @@ main { max-width: 860px; margin: 0 auto; padding: 0; }
 """
 
 
-#: Stable per-card section markers (HAL's publish step verifies them).
+#: Stable per-card section markers (NORI's publish step verifies them).
 #: The 2026-12-29 plain-language restyle adds the depot + sector cards the
 #: approved design shows (money, sector weather); existing ids keep their
 #: names so older publish-side checks never break on a rename.

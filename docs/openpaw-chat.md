@@ -1,6 +1,6 @@
 # OpenPaw chat — standalone clients (SemiFin workspace)
 
-Terminal clients to talk to **HAL**, the **OpenPaw** AI assistant running on
+Terminal clients to talk to **NORI**, the **OpenPaw** AI assistant running on
 `raspi0-opeter`, without Discord and **without any dependency on the openpaw
 project** (no openpaw venv, no openpaw files imported, no writes to the
 openpaw database). Ported from the sibling kraken workspace (step S11);

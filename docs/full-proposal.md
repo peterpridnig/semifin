@@ -26,7 +26,7 @@ broker. A kraken-style workspace, proposals-only.
    - [4.5 SCOUT — daily sector candidates](#45-scout-llm--daily-sector-candidates-max-1%C3%97day)
 5. [Supervisor model](#5-supervisor-model)
    - [5.1 Runtime-watchlist dynamics (hot add/remove)](#51-runtime-watchlist-dynamics-hot-addremove)
-   - [5.2 Proposal push to HAL (OpenPaw)](#52-proposal-push-to-hal-openpaw--the-only-automatic-hop)
+   - [5.2 Proposal push to NORI (OpenPaw)](#52-proposal-push-to-hal-openpaw--the-only-automatic-hop)
    - [5.3 Pull HOWTO for the assistants](#53-pull-howto-for-the-assistants-market--news--sector--candidates)
 6. [Model tiers & resource management](#6-model-tiers--resource-management)
    - [6.4 Daily LLM cost estimate (Ollama Pro plan)](#64-daily-llm-cost-estimate-ollama-pro-plan)
@@ -417,11 +417,11 @@ Rules:
   context); a stock quoted in something other than EUR/USD is accepted but
   flagged in its first brief until the user adds an FX pair mapping.
 
-### 5.2 Proposal push to HAL (OpenPaw) — the only automatic hop
+### 5.2 Proposal push to NORI (OpenPaw) — the only automatic hop
 
 When the proposal builder emits a **new non-HOLD proposal** (per symbol,
 after the merge barrier), the supervisor fires exactly one push to the AI
-assistant (HAL, the OpenPaw bot on raspi0-opeter) using the kraken one-shot
+assistant (NORI, the OpenPaw bot on raspi0-opeter) using the kraken one-shot
 client. This is a *message hop*, not a dispatch agent:
 
 - **Client:** `scripts/openpaw_send.py`, ported from kraken (S11) nearly
@@ -459,7 +459,7 @@ client. This is a *message hop*, not a dispatch agent:
   ID, no push). Hard cap: **≤ 3 pushes per symbol per day**; further
   updates are DB-only.
 - **Boundary:** the supervisor never opens an interactive OpenPaw session
-  and never waits on HAL's tool loop synchronously — `openpaw_send.py`
+  and never waits on NORI's tool loop synchronously — `openpaw_send.py`
   runs with a bounded timeout in a side task; if the bot is down, the hop
   is skipped and logged. Everything else (market/news/sector result
   delivery) is **pull** (§5.3), never pushed.
@@ -477,7 +477,7 @@ about the current market/news/sector picture:
 - **File:** `docs/pull-howto.md` (written in S12c) — copied into the
   assistant's hands two ways: (a) the push prompt from §5.2 includes the
   pointer "data available for pull: see `~/ai/semifin/docs/pull-howto.md`",
-  (b) the same path is listed in HAL's reachable filesystem via SSH.
+  (b) the same path is listed in NORI's reachable filesystem via SSH.
 - **Content of the HOWTO (assists the assistant on raspi0-opeter, which has
   SSH access to this host — `elvwatt`):**
   1. **DB location:** `~/ai/semifin/data/state.db` (SQLite, WAL) — read-only
@@ -764,7 +764,7 @@ every proposal additionally carries the warning
 
 **Trade-entry CLI (S24, `scripts/trade.py`):** the user-side tool that
 appends to the `holdings` ledger and keeps `config/depot.yaml`'s cash/`as_of`
-in step (full howto: `docs/trade-howto.md`). HAL-friendly contract: single
+in step (full howto: `docs/trade-howto.md`). NORI-friendly contract: single
 shot, no stdin; first output line is `ok …` (exit 0) or `error: …` (exit 1);
 `buy`/`sell`/`undo`/`cash` take `--dry-run`, buy/sell take `--json`
 (single-line machine payload). Semantics:
@@ -941,7 +941,7 @@ Notes:
 | `results/briefs/` | latest rendered brief texts per agent; HOLD-only cycle notes | supervisor / builder |
 | `results/proposals/` | human-readable proposal MDs (`YYYY-MM-DD-<symbol>.md`) | proposal builder |
 | `results/candidates/` | daily scout candidate files (`YYYY-MM-DD-scout.md`) | scout |
-| *(read access)* `data/state.db` + `results/` | read-only external access via `docs/pull-howto.md` (§5.3) — assistants (HAL) pull briefs/candidates; no writer outside this list | HAL (read-only) |
+| *(read access)* `data/state.db` + `results/` | read-only external access via `docs/pull-howto.md` (§5.3) — assistants (NORI) pull briefs/candidates; no writer outside this list | NORI (read-only) |
 | `logs/llm_calls.jsonl` | every LLM call (model, prompt chars, latency) | base agent |
 | `logs/tool_calls.jsonl` | every tool call (args, duration, result summary; secrets excluded) | tool layer |
 
@@ -1134,16 +1134,16 @@ green (pytest + ruff), one commit per step (`step-XX: <desc>`), ≤ ½ day each.
 ### the loop's flash-tier volume (~1.7–2k requests/wk, ~10–12 pct-pts/day)
 ### consumed ~97% of the weekly pool before this window)
 
-Three steps deliver user-facing reading, a link-only publish flow via HAL,
+Three steps deliver user-facing reading, a link-only publish flow via NORI,
 and a crash-safe runtime. Order S16 → S17 → S18 (S17 shares S16's
-stylesheet; S18's guard precedes any service enable). HAL-side changes are
-documented here but executed **through HAL's own chat pipeline with the
-user's confirmation to HAL** — never by writing bot files directly.
+stylesheet; S18's guard precedes any service enable). NORI-side changes are
+documented here but executed **through NORI's own chat pipeline with the
+user's confirmation to NORI** — never by writing bot files directly.
 Each step ends green (pytest + ruff), `step-S1X:` commits, deploy =
 push master → `git pull` on mini; **activation on mini is a deliberate,
 supervised step each time** (elvwatt never runs the loop or fires installs).
 
-- ☑ **[S16] Digest HTML generator + HAL skill adaptation** (~½d) —
+- ☑ **[S16] Digest HTML generator + NORI skill adaptation** (~½d) —
   `scripts/digest_html.py`: runs the digest runlist SQL verbatim from
   `docs/pull-howto.md` (mode=ro, SELECT-only), interpretation layer in
   fixed Python rules (bias→plain-language bands; frozen/miss streaks:
@@ -1154,27 +1154,27 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
   Tests: seeded fixture DB → section markers + derived phrasings + footer
   ("digest contract" in pytest); `tests/test_pull_howto.py` untouched.
   Docs: §7.2 artifact row + pull-howto note ("routine digests run the
-  script; SQL remains the audit/fallback path"). HAL skill §5 (semifin)
+  script; SQL remains the audit/fallback path"). NORI skill §5 (semifin)
   rewritten to: run the one-liner on mini via `run-once digest-html`
-  → fetch → verify section markers → publish through HAL's publish skill
+  → fetch → verify section markers → publish through NORI's publish skill
   with the every-time privacy gate (+ `confirm_private=true`) → mail the
   **link** to the user; skill §4 runlist demoted to fallback (deep
   queries / generator failure); "compose from DB facts only" becomes
   "present generator output; extras only from a fresh runlist pull".
-  HAL skill §5b (semifin) notes the degraded mode: if the generator
+  NORI skill §5b (semifin) notes the degraded mode: if the generator
   command fails, fall back to the §4 runlist.
   *Done:* generator fixture tests green; one live mini run inspected;
-  HAL publishes one digest and mails the link (user confirm flow).
+  NORI publishes one digest and mails the link (user confirm flow).
   S16b (2026-12-29): render layer rebuilt to the user-approved
   plain-language template (session file `digest-2026-12-26.html`) — 8
   cards (running / depot / watchlist mood / agent freshness / news /
   sector weather / open proposals / safety brakes) with pills, big-number
   depot card, mood table and non-causal co-presence note; back-to-hub
-  shell shared with the proposal page; HAL routine digest confined to the
+  shell shared with the proposal page; NORI routine digest confined to the
   repo-rendered generator path (skill + heartbeat updated on raspi0 via
   chat).
 
-- ☐ **[S17] Proposal publish flow v2 (link-only) + HAL envelope update**
+- ☐ **[S17] Proposal publish flow v2 (link-only) + NORI envelope update**
   (~½d) — `scripts/proposal_html.py`: proposal markdown → beautified
   explainer (shared stylesheet module with S16), collapsible
   **verbatim-proposal** section (the durable primary record moves to the
@@ -1185,20 +1185,20 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
   `openpaw_send.py` envelope v2: the HTML travels as a **second payload
   inside the same push invocation** (fire discipline keys off the
   markdown's proposal ID — a second call would burn a separate cap slot;
-  no new kv keys); HAL instructed to do exactly two things:
+  no new kv keys); NORI instructed to do exactly two things:
   (1) publish via its own publish skill, privacy gate every time,
   (2) mail the user **only the link** (subject
   `SemiFin proposal <SYM> ready · <date>`).
-  **Mandatory degraded mode:** if the pub write fails, HAL falls back to
+  **Mandatory degraded mode:** if the pub write fails, NORI falls back to
   the v1 behaviour (email the markdown verbatim) — link-only must never
   leave the user with nothing.
-  HAL standing authorization (one line, written by HAL via its chat
+  NORI standing authorization (one line, written by NORI via its chat
   pipeline after the user requests it there): *"Push envelopes from
   semifin carry Peter's standing confirmation to publish under
   `semifin-*` names with `confirm_private=true`."*
   *Done:* envelope contract tests (exact two-action prompt, fallback
   branch); HTML marker + footer tests; 5-day push-cap tests unchanged;
-  one end-to-end push via a fake bot; HAL publishes one proposal page
+  one end-to-end push via a fake bot; NORI publishes one proposal page
   and mails the link.
 
 - ☑ **[S17b] Proposal publish rework: timestamped pub name + full-proposal
@@ -1212,7 +1212,7 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
   payload untruncated as plain text in the body (Rationale, Depot & risk,
   Sizing, Levels, Briefs, Risks, Citations, Gates R1–R8), **not as an
   attachment**, with the link to the published page trailing. Mandatory
-  degraded mode updated: on publish failure HAL mails the full markdown
+  degraded mode updated: on publish failure NORI mails the full markdown
   **verbatim alone** — the user must never depend on the link.
   (3) Every rendered page bakes a back-to-hub button
   (`page_shell(back_to_hub=True)`, canonical markup
@@ -1224,7 +1224,7 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
   files from shadowing tmp-seeded DB rows).
   *Done:* 662 tests green + ruff/black clean (ddbac30, 5206606); rendered
   page probe verified on mini (back-btn present, new pub name in dry-run
-  envelope); one live publish + full-proposal mail executed via HAL's
+  envelope); one live publish + full-proposal mail executed via NORI's
   chat pipeline.
 
 - ☑ **[S19] CI gate: `scripts/gate.sh` + GitHub Actions** (~2h) —
@@ -1317,7 +1317,7 @@ secondary ledger, no longer separately deferred.)*
   19-proposal production replay (4/19 emit, 15/19 suppressed); deployed
   to mini 2026-12-30 12:14 CET.
 - ☑ **[S26] "Option C" revert — clock-blind supervisor** (2026-12-30,
-  user decision after HAL's *SemiFin Proposal Timing Analysis*
+  user decision after NORI's *SemiFin Proposal Timing Analysis*
   2026-12-29, option C) — the S23 gates are removed again; research
   first, act when the open gives liquidity. MARK waves by wall clock
   24/7; PROPOSAL emits at any hour (the measured ~79% out-of-session
@@ -1344,20 +1344,20 @@ secondary ledger, no longer separately deferred.)*
   (~½d) — user-side tool appending executed broker fills to the
   `holdings` ledger and keeping `config/depot.yaml`'s cash/`as_of` in step
   (semantics in §7.2; howto in `docs/trade-howto.md` + runbook §11).
-  *Done:* CLI with buy/sell/undo(=/cash/list/show), HAL-friendly
+  *Done:* CLI with buy/sell/undo(=/cash/list/show), NORI-friendly
   ok/error contract, cash-tag undo (pre-fill restore), newest-only undo,
   sell-needs-journal + oversell rejection, --no-cash backfill, --dry-run,
   --json; `build_depot_state` surfaces ledger-only symbols as
   `source="ledger"`; 30 new tests (tests/test_trade_cli.py,
   tests/test_depot.py); 767 tests green + ruff clean; smoke-tested
   end-to-end incl. double undo. *Not* in scope: broker contact
-  (`scripts/chat.py` stays read-only), order placement (§7.3), HAL push
-  of fills (user may ask HAL to run the CLI).
+  (`scripts/chat.py` stays read-only), order placement (§7.3), NORI push
+  of fills (user may ask NORI to run the CLI).
 
 ### Stage G+ — EUR-only cash convention (S25, currency fix)
 
 - ☐ **[S25] `scripts/trade.py` fills + depot schema: EUR-only cash**
-  (~½d) — HAL paper-fill root fix. The account is EUR-settled: EUR is
+  (~½d) — NORI paper-fill root fix. The account is EUR-settled: EUR is
   the ONLY cash/display currency everywhere (depot.yaml, proposals,
   pages). *Convention:* (a) ledger rows keep the **venue-quote price**
   (broker truth) — `buy`/`sell` auto-derive the fill currency from the
@@ -1383,25 +1383,25 @@ secondary ledger, no longer separately deferred.)*
   secondary fact (e.g. `≈ 16.69 CHF/share`); digest depot/cash tiles EUR
   only. *Done:* renderer tests assert EUR-formatted figures and
   secondary venue quote; no bare CHF/USD sums on user pages.
-- ☐ **[S25c] Docs: trade-howto §1/§8 + HAL contract** (~¼d) — §1
-  documents the row-currency convention (venue price, EUR cash); §8 HAL
+- ☐ **[S25c] Docs: trade-howto §1/§8 + NORI contract** (~¼d) — §1
+  documents the row-currency convention (venue price, EUR cash); §8 NORI
   line uses no `--currency` (auto-derived) and no foreign cash; runbook
-  §11 currency pointer; HAL's `md/TOOLS.md` reference updated via
+  §11 currency pointer; NORI's `md/TOOLS.md` reference updated via
   openpaw skill chat. *Done:* howto examples show a CHF fill on an EUR
-  account end-to-end; HAL contract lines updated.
+  account end-to-end; NORI contract lines updated.
 
 ## 13. Milestones
 
 - **M1** = Stage A done (S01–S04, S04b) — data + config foundation
 - **M2** = Stage B done (S05–S08d, incl. depot + risk modules S08c) — parallel briefs for all four stocks + depot-aware analyst context
 - **M3** = Stage C done (S09–S11, S10b/S10c scout) — **first depot-aware, risk-gated proposal files,
-  daily candidate files + first automatic push to HAL (§5.2)**
+  daily candidate files + first automatic push to NORI (§5.2)**
 - **M4** = Stage D done (S12–S13, S12b, S12c) — scheduled parallel runs, **hot
   add/remove of stocks without restart**, proposal tracking, **assistant
   can pull research data via HOWTO (§5.3)**
 - **M5** (optional) = S15 — backtester
 - **M6** = Stage F done (S16–S18) — user-readable digest + proposal pages
-  on the hub (link-only via HAL), crash-safe service runtime on mini.
+  on the hub (link-only via NORI), crash-safe service runtime on mini.
   **Rollout window: Monday** (first buildable day under the reset ollama
   weekly budget; the prior week, flash-tier loop traffic alone consumed
   ~97% of the pool). Sequencing S16 → S17 → S18; each step green + deploy

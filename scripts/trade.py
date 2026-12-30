@@ -7,7 +7,7 @@ unless ``--no-cash`` is given, update the ``cash:`` block of
 config/depot.yaml by the fill amount (buy: -(qty*price + fee), sell:
 +(qty*price - fee)) and bump the ``as_of`` freshness anchor.
 
-Design contract (HAL-friendly):
+Design contract (NORI-friendly):
 - single-shot: nothing reads stdin, no interactive prompts;
 - the FIRST stdout line is machine-parseable: ``ok ...`` (exit 0) or
   ``error ...`` (exit 1); ``buy``/``sell`` with ``--json`` print ``ok {json}``
@@ -166,7 +166,7 @@ def _rate_str(d: Decimal) -> str:
 def _resolve_fill_currency(symbol: str, currency_arg: str | None) -> str:
     """Venue-quote fill currency (§7.2d): auto-derived from the §7.2
     suffix heuristic; ``--currency`` verifies (mismatch is an error naming
-    the venue quote — HAL must never guess a foreign cash ccy)."""
+    the venue quote — NORI must never guess a foreign cash ccy)."""
     venue_ccy = _mark_ccy(symbol)
     if currency_arg is None:
         return venue_ccy

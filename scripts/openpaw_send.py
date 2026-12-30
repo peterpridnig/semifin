@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-shot §5.2 push hop to HAL, the OpenPaw AI assistant (SemiFin workspace).
+"""One-shot §5.2 push hop to NORI, the OpenPaw AI assistant (SemiFin workspace).
 
 Ported from the kraken workspace one-shot sender (S11). Opens its own
 short-lived SSH tunnel (`ssh -N -L 18765:127.0.0.1:8765 raspi0-opeter`),
@@ -15,12 +15,12 @@ proposal markdown travels as payload 1, the standalone HTML explainer page
 `Semifin-proposal-<date>T<hhmm>-<SYMBOL>.html`) as **payload 2 inside the
 SAME push invocation** — fire discipline stays keyed off the markdown's
 proposal id, so the second payload burns no separate cap slot and
-introduces **no new kv keys** (cap/kv logic untouched). HAL is instructed
+introduces **no new kv keys** (cap/kv logic untouched). NORI is instructed
 to do exactly two things: (1) publish the HTML page via its own publish
 skill (`confirm_private=true`, every time), (2) mail the user the FULL
 proposal (body contains the complete markdown, untruncated; the published
 link trails at the end; subject `SemiFin proposal <SYM> ready · <date>`).
-Mandatory degraded mode: if the publish write fails, HAL mails the full
+Mandatory degraded mode: if the publish write fails, NORI mails the full
 markdown alone — the user must never depend on the link (the fallback
 instruction is part of the fixed envelope, :const:`PUBLISH_PROMPT_V2`).
 
@@ -101,7 +101,7 @@ ENVELOPE_PROMPT = (
 
 #: S21b v2 envelope prompt — replaces the v1 one-action wording in
 #: :func:`build_message_v2` only. The v1 text above stays verbatim for v1
-#: (degraded) pushes; HAL's LLM reads "exactly one action … verbatim" and
+#: (degraded) pushes; NORI's LLM reads "exactly one action … verbatim" and
 #: then a later "exactly two actions: publish + mail" as contradictory
 #: injection paranoia and drops the publish step (observed 2026-12-28).
 #: The v2 wording names both payloads as data and states the two actions
@@ -435,7 +435,7 @@ def _html_payload(
     except Exception:  # any render defect never blocks the v1 push
         return None
     # an empty render would ride as payload 2 and publish a blank page —
-    # degrade to v1 instead (HAL would mail a link to nothing)
+    # degrade to v1 instead (NORI would mail a link to nothing)
     return html if html and html.strip() else None
 
 
@@ -670,7 +670,7 @@ def push_decision(
 def main(argv: list[str] | None = None) -> int:
     """CLI: v2 envelope assembly + unchanged §5.2 fire discipline + transport."""
     parser = argparse.ArgumentParser(
-        description="Send one §5.2 proposal-push message to HAL (OpenPaw on "
+        description="Send one §5.2 proposal-push message to NORI (OpenPaw on "
         "raspi0-opeter) over a short-lived SSH tunnel; wait for "
         "the reply, exit.",
     )

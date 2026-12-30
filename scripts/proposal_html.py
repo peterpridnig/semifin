@@ -8,7 +8,7 @@ derivations built **only from the proposal's own numbers**, and the verbatim
 proposal markdown preserved inside a collapsed ``<details>`` section as the
 durable primary record. A baked-in disclaimer footer closes the page.
 
-Publishing (S17 flow, v2 + S17b revision 2026-12-28): HAL publishes the
+Publishing (S17 flow, v2 + S17b revision 2026-12-28): NORI publishes the
 page under the stable pub filename :func:`pub_name`
 (``Semifin-proposal-<date>T<hhmm>-<SYMBOL>.html``; date-only ts ⇒ no
 stamp), per day + time + symbol — regenerate at the same minute ⇒ the
@@ -16,7 +16,7 @@ same name ⇒ overwrite stays idempotent and old links stay live. The
 proposal record itself moves to the hub; e-mail carries the **full
 proposal** (untruncated markdown in the body, the published link
 trailing) instead of link-only (v2 envelope in ``scripts/openpaw_send.py``;
-on publish failure HAL mails the full markdown alone — the user must
+on publish failure NORI mails the full markdown alone — the user must
 never depend on the link). The rendered page bakes a back-to-hub
 navigation pill (``page_shell(back_to_hub=True)``) so the published page
 never strands the reader.
@@ -104,7 +104,7 @@ if _env_root := os.environ.get("SEMIFIN_REPO_ROOT"):  # test/CLI isolation hook
 # in src/proposal_render.py); verbatim text, used by publish verification.
 GATE_SECTION_HEADER = "Depot & risk"
 
-#: Stable section markers for publish verification: HAL's publish check (and
+#: Stable section markers for publish verification: NORI's publish check (and
 #: the §12 [S17] done-verification) greps a published page for these strings
 #: and accepts the page only when every marker is present once. Each is a
 #: hidden (empty, data-attribute) element rendered unconditionally — page
