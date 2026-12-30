@@ -5,17 +5,23 @@
 # dispose — values here are the single source of truth for src/risk.py.
 
 # Explicit acknowledgement that limits were loosened vs. the shipped
-# defaults. Keep this `false` unless you consciously accept the extra risk.
-risk_allow_loosen: false
+# defaults. True since 2026-12-30 (r3b 5 -> 10, see comment below); keep
+# this in sync consciously with any future limit change. A loosened config
+# is surfaced in every proposal's risk section as `depot:risk-config-loosened`.
 
 # Fallback sizing when the depot is stale (§7.2): a fixed fraction of the
 # last-known cash figure, with R1/R2 caps evaluated at half their limits.
 capital_pct: 0.02
 
+# Loosened 2026-12-30 on user instruction (5 -> 10): today's 5 morning
+# proposals consumed the daily cap and suppressed otherwise-valid INTC/IFX
+# candidates for the rest of the UTC day.
+risk_allow_loosen: true
+
 r1_max_proposal_pct: 0.10 # ≤ 10% of free capital per proposal
 r2_max_symbol_pct: 0.30 # ≤ 30% of equity per symbol (breach ⇒ BUY→HOLD)
 r3_max_open_proposals: 10 # ≤ 10 open (non-HOLD) proposals; >72h ⇒ auto-expire
-r3b_max_new_per_day: 5 # ≤ 5 new non-HOLD proposals/day (excess ⇒ HOLD+flag)
+r3b_max_new_per_day: 10 # ≤ 10 new non-HOLD proposals/day (excess ⇒ HOLD+flag)
 r4_stop_min_pct: -0.20 # stop no lower than entry −20%
 r4_stop_max_pct: 0.02 # stop no higher than entry +2%
 r5_cooldown_hours: 4 # per-symbol SELL de-risk cooldown

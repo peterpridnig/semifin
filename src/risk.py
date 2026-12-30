@@ -307,6 +307,11 @@ def _cfg_bool(raw: dict[str, Any], key: str) -> bool:
     )
 
 
+def _defaults_cfg() -> dict[str, Any]:
+    """The shipped §8.2 defaults as a plain config dict (tests, surfacing)."""
+    return dict(_DEFAULTS)
+
+
 def load_risk_config(path: Path | str | None = None) -> dict[str, Any]:
     """Load config/risk.yaml (user-owned §8.2 limits; missing file ⇒ defaults).
 

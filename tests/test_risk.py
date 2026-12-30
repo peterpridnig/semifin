@@ -56,9 +56,7 @@ def _results(
     return {r.rule_id: r for r in out}
 
 
-def _ok_buy(
-    size: str = "100", symbol: str = "IFX.DE", **fields: str
-) -> dict[str, str]:
+def _ok_buy(size: str = "100", symbol: str = "IFX.DE", **fields: str) -> dict[str, str]:
     base = {
         "symbol": symbol,
         "action": "BUY",
@@ -88,13 +86,13 @@ def test_r1_sell_not_capped(cfg: object, depot_state: DepotState) -> None:
     # must NOT be trimmed by R1 — review FIX-1 repro was 150 → 50.
     res = _results(
         {"symbol": "IFX.DE", "action": "SELL", "size_hint": "2060"},
-        cfg, depot_state,
+        cfg,
+        depot_state,
     )["R1"]
     assert res.ok is True
     assert res.action == "pass"
     assert "trim" not in res.message.lower()
-    res_hold = _results({"symbol": "IFX.DE", "action": "HOLD"}, cfg,
-                        depot_state)["R1"]
+    res_hold = _results({"symbol": "IFX.DE", "action": "HOLD"}, cfg, depot_state)["R1"]
     assert res_hold.ok is True
 
 
@@ -147,8 +145,10 @@ def test_r2_veto_and_pass(conn: sqlite3.Connection, cfg: object) -> None:
         cash={"EUR": Decimal("100")},
         positions=[
             DepotPosition(
-                symbol="INTC", qty=Decimal("100"),
-                avg_price=Decimal("34.10"), source="yaml",
+                symbol="INTC",
+                qty=Decimal("100"),
+                avg_price=Decimal("34.10"),
+                source="yaml",
             )
         ],
     )
@@ -156,16 +156,22 @@ def test_r2_veto_and_pass(conn: sqlite3.Connection, cfg: object) -> None:
     assert res.ok is False
     assert res.action == "veto"
     assert "HOLD" in res.message  # BUY→HOLD conversion per §8.1
-    balanced = _results(_ok_buy(size="50"), cfg,
-                        load_depot_state(conn, depot_path=YAML_PATH, now=NOW),
-                        conn)["R2"]  # IFX.DE 2060/6970 = 29.6% < 30%
+    balanced = _results(
+        _ok_buy(size="50"),
+        cfg,
+        load_depot_state(conn, depot_path=YAML_PATH, now=NOW),
+        conn,
+    )[
+        "R2"
+    ]  # IFX.DE 2060/6970 = 29.6% < 30%
     assert balanced.ok is True
 
 
 def test_r2_sell_never_vetoed(depot_state: DepotState, cfg: object) -> None:
     res = _results(
         {"symbol": "IFX.DE", "action": "SELL", "size_hint": "2000"},
-        cfg, depot_state,
+        cfg,
+        depot_state,
     )["R2"]
     assert res.ok is True
 
@@ -219,13 +225,17 @@ def test_r3_auto_supersede_same_symbol(
 def test_r3b_overflow_hold_conversion(
     conn: sqlite3.Connection, depot_state: DepotState, cfg: object
 ) -> None:
+    # Pin the cap explicitly: config/risk.yaml is user-owned (now 10), the
+    # rule mechanics must not move with it.
+    cfg_typed = dict(cfg)  # type: ignore[arg-type]
+    cfg_typed["r3b_max_new_per_day"] = 5
     for n in range(5):
         conn.execute(
             "INSERT INTO proposals (ts, symbol, action, json, status)"
             " VALUES (?, ?, 'BUY', '{}', 'open')",
             (f"2026-12-22T0{n}:00:00Z", f"S{n}"),
         )
-    res = _results(_ok_buy(symbol="IFX.DE"), cfg, depot_state, conn)["R3b"]
+    res = _results(_ok_buy(symbol="IFX.DE"), cfg_typed, depot_state, conn)["R3b"]
     assert res.ok is False
     assert res.action == "veto"
     assert "HOLD" in res.message  # caller renders this as HOLD-with-flag
@@ -254,20 +264,15 @@ def test_r4_veto_out_of_band_and_pass(cfg: object, depot_state: DepotState) -> N
     assert good.ok is True
 
 
-def test_r4_missing_mandatory_stop_vetoes(
-    cfg: object, depot_state: DepotState
-) -> None:
-    res = _results({"symbol": "IFX.DE", "action": "BUY", "stop": None}, cfg,
-                   depot_state)["R4"]
+def test_r4_missing_mandatory_stop_vetoes(cfg: object, depot_state: DepotState) -> None:
+    res = _results(
+        {"symbol": "IFX.DE", "action": "BUY", "stop": None}, cfg, depot_state
+    )["R4"]
     assert res.ok is False
 
 
-def test_r4_sell_has_no_mandatory_stop(
-    cfg: object, depot_state: DepotState
-) -> None:
-    res = _results(
-        {"symbol": "IFX.DE", "action": "SELL"}, cfg, depot_state
-    )["R4"]
+def test_r4_sell_has_no_mandatory_stop(cfg: object, depot_state: DepotState) -> None:
+    res = _results({"symbol": "IFX.DE", "action": "SELL"}, cfg, depot_state)["R4"]
     assert res.ok is True
 
 
@@ -282,8 +287,9 @@ def test_r5_cooldown_active_then_expires(
     assert active.ok is False
     assert active.action == "veto"
     later = NOW + timedelta(hours=4, seconds=1)
-    elapsed = _results(_ok_buy(symbol="IFX.DE"), cfg, depot_state, conn,
-                       now=later)["R5"]
+    elapsed = _results(_ok_buy(symbol="IFX.DE"), cfg, depot_state, conn, now=later)[
+        "R5"
+    ]
     assert elapsed.ok is True
 
 
@@ -297,8 +303,7 @@ def test_r5_pass_without_row(cfg: object, depot_state: DepotState) -> None:
 
 def test_r6_earnings_blackout_veto(cfg: object, depot_state: DepotState) -> None:
     events = [
-        {"kind": "earnings", "symbol": "IFX.DE",
-         "event_ts": "2026-12-22T20:00:00Z"}
+        {"kind": "earnings", "symbol": "IFX.DE", "event_ts": "2026-12-22T20:00:00Z"}
     ]  # buffer 12 h: blackout from 08:00 — 14:30 is inside
     res = _results(_ok_buy(), cfg, depot_state, events=events)["R6"]
     assert res.ok is False
@@ -313,8 +318,7 @@ def test_r6_macro_window_veto(cfg: object, depot_state: DepotState) -> None:
 
 def test_r6_pass_outside_windows(cfg: object, depot_state: DepotState) -> None:
     events = [
-        {"kind": "earnings", "symbol": "IFX.DE",
-         "event_ts": "2027-01-10T20:00:00Z"},
+        {"kind": "earnings", "symbol": "IFX.DE", "event_ts": "2027-01-10T20:00:00Z"},
         {"kind": "cpi", "event_ts": "2026-12-22T18:00:00Z"},
     ]
     res = _results(_ok_buy(), cfg, depot_state, events=events)["R6"]
@@ -322,10 +326,12 @@ def test_r6_pass_outside_windows(cfg: object, depot_state: DepotState) -> None:
 
 
 def test_r6_hold_moot(cfg: object, depot_state: DepotState) -> None:
-    events = [{"kind": "earnings", "symbol": "IFX.DE",
-               "event_ts": "2026-12-22T20:00:00Z"}]
-    res = _results({"symbol": "IFX.DE", "action": "HOLD"}, cfg, depot_state,
-                   events=events)["R6"]
+    events = [
+        {"kind": "earnings", "symbol": "IFX.DE", "event_ts": "2026-12-22T20:00:00Z"}
+    ]
+    res = _results(
+        {"symbol": "IFX.DE", "action": "HOLD"}, cfg, depot_state, events=events
+    )["R6"]
     assert res.ok is True
 
 
@@ -345,9 +351,7 @@ def test_r7_regular_hours_pass(cfg: object, depot_state: DepotState) -> None:
     assert res.action == "pass"
 
 
-def test_r7_bad_window_config_is_neutral(
-    depot_state: DepotState, cfg: object
-) -> None:
+def test_r7_bad_window_config_is_neutral(depot_state: DepotState, cfg: object) -> None:
     broken = {
         **cfg,  # type: ignore[arg-type]
         "r7_off_hours_start": "99:99",
@@ -372,9 +376,7 @@ def test_r8_warn_boundary(depot_state: DepotState, cfg: object) -> None:
     assert res.action == "warn"  # 2060 + 150 = 2210/6970 = 31.7% > 30%
 
 
-def test_r8_pass_small_add_below_cap(
-    depot_state: DepotState, cfg: object
-) -> None:
+def test_r8_pass_small_add_below_cap(depot_state: DepotState, cfg: object) -> None:
     res = _results(_ok_buy(size="20"), cfg, depot_state)["R8"]
     assert res.ok is True  # 2060 + 20 = 2080/6970 = 29.8% < 30%
 
@@ -388,9 +390,7 @@ def test_r8_pass_new_symbol(depot_state: DepotState, cfg: object) -> None:
 # --- KS: killswitch ---------------------------------------------------------------------
 
 
-def test_killswitch_arms_and_pauses(
-    conn: sqlite3.Connection, cfg: object
-) -> None:
+def test_killswitch_arms_and_pauses(conn: sqlite3.Connection, cfg: object) -> None:
     # Current equity 6970 vs reference 6970 ⇒ drawdown 0 ⇒ the pause window
     # is armed manually via the kv row; check expiry boundaries.
     risk._set_killswitch_until(conn, (NOW + timedelta(hours=1)).isoformat())
@@ -399,7 +399,10 @@ def test_killswitch_arms_and_pauses(
     assert active.ok is False
     assert active.action == "veto"
     expired = _results(
-        _ok_buy(), cfg, state, conn,
+        _ok_buy(),
+        cfg,
+        state,
+        conn,
         now=NOW + timedelta(hours=1, seconds=1),
     )["KS"]
     assert expired.ok is True  # window elapsed
@@ -412,8 +415,10 @@ def test_killswitch_breach_on_drawdown(
         update={
             "positions": [
                 DepotPosition(
-                    symbol="IFX.DE", qty=Decimal("50"),
-                    avg_price=Decimal("35"), source="ledger",  # −15% avg
+                    symbol="IFX.DE",
+                    qty=Decimal("50"),
+                    avg_price=Decimal("35"),
+                    source="ledger",  # −15% avg
                 )
             ],
             "cash": {"EUR": Decimal("1500.00"), "USD": Decimal("0.00")},
@@ -446,7 +451,8 @@ def test_killswitch_reference_ignores_cash_in_base_mark(
     # ledger rows. It must NOT add to the KS reference — double-counting
     # cash fakes a −50% drawdown (reference 20000 vs equity 10000) and
     # arms the pause on every cycle, vetoing all BUYs.
-    depot_snapshot_replace(        conn,
+    depot_snapshot_replace(
+        conn,
         {
             "as_of": "2026-12-26",
             "currency": "EUR",
@@ -472,8 +478,10 @@ def test_killswitch_sell_allowed(conn: sqlite3.Connection, cfg: object) -> None:
     risk._set_killswitch_until(conn, (NOW + timedelta(hours=1)).isoformat())
     state = load_depot_state(conn, depot_path=YAML_PATH, now=NOW)
     res = _results(
-        {"symbol": "IFX.DE", "action": "SELL", "size_hint": "50"}, cfg,
-        state, conn,
+        {"symbol": "IFX.DE", "action": "SELL", "size_hint": "50"},
+        cfg,
+        state,
+        conn,
     )["KS"]
     assert res.ok is True  # SELL stays allowed during pause (§8.2)
 
@@ -481,18 +489,21 @@ def test_killswitch_sell_allowed(conn: sqlite3.Connection, cfg: object) -> None:
 # --- is_loosened ------------------------------------------------------------------------
 
 
-def test_is_loosened_defaults_false(cfg: object) -> None:
-    assert risk.is_loosened(cfg) is False
+def test_is_loosened_defaults_false() -> None:
+    # The shipped §8.2 defaults (not the user-owned config/risk.yaml, which
+    # may legitimately be loosened) must produce loosened=False.
+    cfg_v = {k: v for k, v in risk._DEFAULTS.items()}
+    assert risk.is_loosened(cfg_v) is False
 
 
 def test_is_loosened_ack_flag_true() -> None:
-    cfg_v = dict(risk.load_risk_config(RISK_CFG_PATH))
+    cfg_v = risk._defaults_cfg()
     cfg_v["risk_allow_loosen"] = True
     assert risk.is_loosened(cfg_v) is True
 
 
 def test_is_loosened_detects_loosened_cap() -> None:
-    cfg_v = dict(risk.load_risk_config(RISK_CFG_PATH))
+    cfg_v = risk._defaults_cfg()
     cfg_v["r1_max_proposal_pct"] = Decimal("0.20")  # looser than 0.10
     assert risk.is_loosened(cfg_v) is True
     tight = dict(cfg_v)
@@ -503,9 +514,7 @@ def test_is_loosened_detects_loosened_cap() -> None:
 # --- garbage-LLM-proofness (fuzz-ish) ---------------------------------------------------
 
 
-def test_garbage_fields_never_raise(
-    depot_state: DepotState, cfg: object
-) -> None:
+def test_garbage_fields_never_raise(depot_state: DepotState, cfg: object) -> None:
     garbage: dict[str, object] = {
         "symbol": None,
         "action": 3.5,
@@ -522,14 +531,10 @@ def test_garbage_fields_never_raise(
     assert ids == {"R1", "R2", "R3", "R3b", "R4", "R5", "R6", "R7", "R8", "KS"}
     # Deterministic across evaluations — garbage cannot flip the verdict.
     results2 = risk.check(garbage, cfg, depot_state, None, NOW)
-    assert [r.as_tuple() for r in results] == [
-        r.as_tuple() for r in results2
-    ]
+    assert [r.as_tuple() for r in results] == [r.as_tuple() for r in results2]
 
 
-def test_huge_numbers_and_none_proposal(
-    depot_state: DepotState, cfg: object
-) -> None:
+def test_huge_numbers_and_none_proposal(depot_state: DepotState, cfg: object) -> None:
     huge = _ok_buy(size="1" + "0" * 40, entry_zone="1" + "0" * 40)
     for r in risk.check(huge, cfg, depot_state, None, NOW):
         assert isinstance(r.ok, bool)
@@ -537,9 +542,7 @@ def test_huge_numbers_and_none_proposal(
         assert r.ok is True  # an all-defaults "HOLD-like" blob passes
 
 
-def test_attribute_style_object_access(
-    depot_state: DepotState, cfg: object
-) -> None:
+def test_attribute_style_object_access(depot_state: DepotState, cfg: object) -> None:
     class P:
         symbol = "IFX.DE"
         action = "BUY"
@@ -572,8 +575,7 @@ def test_r7_user_set_window_flows_through_loader(
 ) -> None:
     cfg_path = tmp_path / "risk_window.yaml"
     cfg_path.write_text(
-        'r7_off_hours_start: "14:00"\n'
-        'r7_off_hours_end: "15:00"\n',
+        'r7_off_hours_start: "14:00"\n' 'r7_off_hours_end: "15:00"\n',
         encoding="utf-8",
     )
     cfg_v = risk.load_risk_config(cfg_path)
@@ -581,7 +583,9 @@ def test_r7_user_set_window_flows_through_loader(
     # 14:30 UTC ⇒ 15:30 CET — outside [14:00, 15:00] ⇒ pass. A user window
     # must actually drive the rule (was: silently dropped, always defaults).
     inside = _results(
-        _ok_buy(size="100"), cfg_v, depot_state,
+        _ok_buy(size="100"),
+        cfg_v,
+        depot_state,
         now=datetime(2026, 12, 22, 13, 30, tzinfo=UTC),  # 14:30 CET
     )["R7"]
     assert inside.ok is False and inside.action == "trim"
@@ -614,9 +618,9 @@ def test_r8_reads_configured_cap_not_hardcoded_030(
     assert res.ok is False
     assert res.action == "warn"
     # Same add with the shipped 30% cap ⇒ no warning.
-    res_default = _results(_ok_buy(size="20"),
-                           risk.load_risk_config(RISK_CFG_PATH),
-                           depot_state)["R8"]
+    res_default = _results(
+        _ok_buy(size="20"), risk.load_risk_config(RISK_CFG_PATH), depot_state
+    )["R8"]
     assert res_default.ok is True
 
 
@@ -654,7 +658,8 @@ def test_kv_write_routes_through_locked_kv_set(
     captured = conn  # same connection; assert the row lands via kv_set
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(
-            risk, "kv_set",
+            risk,
+            "kv_set",
             lambda c, k, v: calls.append((k, v)) or captured,
         )
         risk._set_killswitch_until(captured, "2026-12-22T16:00:00+00:00")
