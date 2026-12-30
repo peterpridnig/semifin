@@ -512,5 +512,15 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   (proposal + digest pages: venue-quote tag when ≠ EUR, EUR cash statement,
   foreign-cash tiles suppressed; 779 tests green). S25c committed this
   step: trade-howto §1/§7.1/§5/§8/reference rewritten to venue-price +
-  EUR-cash semantics, runbook §11 pointer added. Remaining: deploy to
-  mini + HAL's md/TOOLS.md (no `--currency` on HAL's line anymore).
+  EUR-cash semantics, runbook §11 pointer added. Deployed to mini
+  (cae4dcc, gate 779 + ruff green, `systemctl --user restart semifin`
+  active 12:14 CET): config/depot.yaml migrated (user values kept, USD
+  key dropped), paper-depot.yaml migrated, e2e smoke on the paper depot
+  green (CHF fill → EUR cash at rate 1.0842…, undo round-trip, `cash CHF`
+  refused). HAL updated: heartbeat `semifin-proposal-reaction` command
+  line dropped `--currency` (venue quote is derived, §7.2d) + md/TOOLS.md
+  contract section added. Known follow-up: the 2026-12-29 real-ledger
+  rows journal MXL/INTC/AMS.SW prices as EUR (rebalance wrote 1:1); a
+  future SELL on those rows must be journalled at the same EUR price
+  (currency-mismatch guard fires otherwise) or the rows get a one-off
+  correction.
