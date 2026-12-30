@@ -234,13 +234,35 @@ def _dec(value: object) -> Decimal | None:
     if isinstance(value, (bool, float)):
         return None
     if isinstance(value, (str, int, Decimal)):
+        text = str(value).strip()
         try:
-            d = Decimal(str(value).strip())
+            d = Decimal(text)
         except InvalidOperation:
-            return None
+            # §11 storage is bare decimal, but display copy in the
+            # rendered markdown carries currency signs (€45.39, "$ 41.45",
+            # "CHF 16.69") — strip sign/thousands forms before giving up.
+            stripped = _dec_unsign(text)
+            if stripped is None:
+                return None
+            try:
+                d = Decimal(stripped)
+            except InvalidOperation:
+                return None
         if d.is_finite():
             return d
     return None
+
+
+_DEC_UNSIGN_RE = re.compile(r"^(?P<sign>[-+])?\s*(?:€|\$|CHF|EUR|USD)\s?(?P<amt>.+)$")
+
+
+def _dec_unsign(text: str) -> str | None:
+    """Bare decimal string out of a currency-signed amount, else None."""
+    m = _DEC_UNSIGN_RE.match(text)
+    if m is None:
+        return None
+    amount = m.group("amt").replace(",", "").replace("\u00a0", "").strip()
+    return f"{m.group('sign') or ''}{amount}" if amount else None
 
 
 def _md_table(md: str, header: str) -> list[tuple[str, str]]:

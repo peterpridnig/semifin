@@ -123,6 +123,26 @@ def test_parse_proposal_markdown_hold_without_levels():
     assert p.targets == [] and p.entry_zone == "" and p.stop == ""
 
 
+def test_parse_proposal_markdown_currency_signed_levels():
+    # step-28 renders levels as display copy (§7.2d): the page renderer
+    # must still derive its numbers from signed table values.
+    md = FIXTURE_MD.replace("| entry_zone | 48.6750 |", "| entry_zone | €48.6750 |")
+    md = md.replace("| stop | 46.2412 |", "| stop | €46.2412 |")
+    p = proposal_html.parse_proposal_markdown(md)
+    assert p.entry_zone == "€48.6750"
+    assert p.stop == "€46.2412"
+    assert p.targets == ["50.00", "49.22"]
+    d = proposal_html.derive_metrics(
+        "BUY", "IFX.DE", p.entry_zone, p.stop, p.targets, p.size_hint, "0.51"
+    )
+    assert d["qty"] == Decimal(3)
+    assert d["risk_unit"] == Decimal("48.6750") - Decimal("46.2412")
+    # non-EUR signs (step-28 NBSP copy) parse too
+    assert proposal_html._dec("$ 41.45") == Decimal("41.45")
+    assert proposal_html._dec("CHF\u00a016.69") == Decimal("16.69")
+    assert proposal_html._dec("-$ 3.5") == Decimal("-3.5")
+
+
 # --------------------------------------------------- stable pub filename
 
 

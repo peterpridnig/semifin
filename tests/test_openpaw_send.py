@@ -1065,5 +1065,8 @@ def test_f2_force_without_db_still_sends(
         return 0, "reply-ok"
 
     monkeypatch.setattr(openpaw_send, "run_push", fake_push)
+    # absent --db resolves to default_path() — pin it to tmp so the test
+    # never persists discipline rows into the real repo state DB.
+    monkeypatch.setattr(openpaw_send, "default_path", lambda: tmp_path / "state.db")
     assert openpaw_send.main(["--file", str(payload_file), "--force"]) == 0
     assert len(calls) == 1
