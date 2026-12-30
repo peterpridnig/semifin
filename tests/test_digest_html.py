@@ -217,6 +217,31 @@ def test_output_defaults_outside_the_workspace() -> None:
     assert ROOT not in out.parents
 
 
+def test_depot_card_hides_foreign_cash_tiles() -> None:
+    """§7.2d (S25b): EUR-only display — a foreign cash leg never shows.
+
+    Keys mirror the real ``depot.mirror_snapshot`` shape (upper-case
+    currency suffix; state.cash keys are uppercased by the loader)."""
+    rows = [
+        {"key": "as_of", "value": "2026-12-30"},
+        {"key": "currency", "value": "EUR"},
+        {"key": "stale", "value": "0"},
+        {"key": "symbol_count", "value": "1"},
+        {"key": "ledger_newer_rows", "value": "0"},
+        {"key": "cash_EUR", "value": "976.6500"},
+        {"key": "cash_CHF", "value": "44.0000"},
+        {"key": "cash_in_base", "value": "976.65"},
+        {"key": "total_equity", "value": "1500.00"},
+        {"key": "value_IFX.DE", "value": "523.35"},
+    ]
+    html = dg._card_depot({"depot": rows})
+    assert "Cash available" in html  # base (EUR) tile stays
+    assert "976.65" in html
+    assert "Cash (CHF)" not in html  # no foreign bare sum tile
+    assert "Cash (USD)" not in html
+    assert "44.00" not in html  # the CHF leg is not rendered anywhere
+
+
 def test_single_file_html_no_external_assets(digest_html_file: Path) -> None:
     text = digest_html_file.read_text(encoding="utf-8")
     assert "<style>" in text and "</style>" in text

@@ -959,7 +959,6 @@ def _card_depot(data: dict) -> str:
             "update <code>config/depot.yaml</code> after your trades.</p>"
         )
     tiles: list[str] = []
-    cash_keys = [k for k in depot if k.startswith("cash_") and "=" not in k]
     base_key = f"cash_{ccy}" if f"cash_{ccy}" in depot else None
     base_cash = depot.get("cash_in_base") or (depot.get(base_key) if base_key else None)
     if base_cash:
@@ -967,18 +966,8 @@ def _card_depot(data: dict) -> str:
             "<div class='num'><div class='label'>Cash available</div>"
             "<div class='val'>" + _e(_fmt_money(base_cash)) + f" {_e(ccy)}</div></div>"
         )
-    # a secondary foreign-cash leg shows as its own tile (skip the one
-    # already shown in 'Cash available')
-    if len(cash_keys) > 1:
-        for k in sorted(cash_keys):
-            if k == base_key:
-                continue
-            ccy_code = k[len("cash_") :]
-            tiles.append(
-                f"<div class='num'><div class='label'>Cash ({_e(ccy_code)})</div>"
-                f"<div class='val'>{_e(_fmt_money(depot[k]))}"
-                f" {_e(ccy_code)}</div></div>"
-            )
+    # §7.2d EUR-only cash display: foreign-currency cash legs are settled
+    # into EUR at the offline §7 rate — no bare CHF/USD sums on user pages.
     value_keys = [k for k in depot if k.startswith("value_")]
     for k in sorted(value_keys):
         sym = k[len("value_") :]

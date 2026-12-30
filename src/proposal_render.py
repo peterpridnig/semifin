@@ -13,12 +13,29 @@ money value is already a decimal string in the input.
 
 from __future__ import annotations
 
+from decimal import Decimal, InvalidOperation
 from typing import Any, Final
 
 from src.display_time import ts_local
 from src.schemas import DISCLAIMER, SUGGESTED_DISCLAIMER
 
-__all__ = ["render"]
+#: §7.2 suffix heuristic — the venue quote of a level figure (same rule as
+#: ``src.depot._mark_ccy`` / ``scripts.propose._quote_currency``; duplicated
+#: here because the renderer does no I/O and reads no config).
+_QUOTE_CCY_SUFFIX: tuple[tuple[str, str], ...] = ((".DE", "EUR"), (".SW", "CHF"))
+_BASE_CCY = "EUR"
+
+
+def quote_ccy(symbol: str) -> str:
+    """Venue quote currency of ``symbol``'s levels (§7.2 heuristic)."""
+    text = symbol.strip().upper()
+    for suffix, ccy in _QUOTE_CCY_SUFFIX:
+        if text.endswith(suffix):
+            return ccy
+    return "USD"
+
+
+__all__ = ["quote_ccy", "render"]
 
 SECTION_RULE: Final[str] = "Depot & risk"  # §8.2 test-visible section name
 
@@ -95,11 +112,26 @@ def render(  # noqa: PLR0915, PLR0912 — one flat §8.2 rendering pass
 
     lines.append("## Sizing")
     lines.append("")
-    lines.append(_sizing_line(proposal))
+    # §7.2d: the cash side of sizing is always EUR — restate the EUR
+    # balance so no page shows a foreign-currency sum alone.
+    cash_eur = proposal.get("_cash_eur")
+    if action_size_line := _sizing_line(proposal):
+        lines.append(action_size_line)
+    if cash_eur is not None:
+        lines.append(f"cash (EUR, settled balance): **{_cash_str(cash_eur)} EUR**")
     lines.append("")
 
     lines.append("## Levels")
     lines.append("")
+    # §7.2d: levels are venue-quote figures; when the quote is not EUR the
+    # page says so once here, and cash stays EUR (never a foreign sum).
+    if note := _levels_note(proposal):
+        lines.append(
+            f"_levels are in the venue quote **{note}** — the EUR cash is "
+            f"converted at the offline §7 rate; EUR balance shown in "
+            f"Sizing._"
+        )
+        lines.append("")
     if proposal.get("entry_zone") is not None:
         lines.append("| level | value |")
         lines.append("| --- | --- |")
@@ -165,6 +197,17 @@ def _gate_rows(
     return rows
 
 
+def _levels_note(proposal: dict[str, Any]) -> str | None:
+    """§7.2d parenthetical for non-EUR venue quotes; None when quote is EUR.
+
+    Levels/sizes are venue-quote figures (share-count arithmetic needs
+    them so); the renderer tags them once, e.g. ``≈ 16.69 CHF/share``,
+    so no user page shows a bare foreign currency without saying so."""
+    symbol = str(proposal.get("symbol", "?"))
+    quote = quote_ccy(symbol)
+    return None if quote == _BASE_CCY else quote
+
+
 def _sizing_line(proposal: dict[str, Any]) -> str:
     """§8.1 wording: what the size rests on (verbatim rationale sentence)."""
     action = proposal.get("action")
@@ -179,9 +222,28 @@ def _sizing_line(proposal: dict[str, Any]) -> str:
     if "capped by" in rationale:
         capped = rationale.split("capped by", 1)[1].split("; ", 1)[0]
         capped = " — capped by" + capped.rstrip()
+    note = _levels_note(proposal)
+    tag = f" (venue quote {note})" if note else ""
     if action == "SELL":
-        return f"size_hint **{size}** (exit of the held position, max = qty{capped})"
-    return f"size_hint **{size}**{capped}"
+        return (
+            f"size_hint **{size}** (exit of the held position, max = "
+            f"qty{capped}){tag}"
+        )
+    return f"size_hint **{size}**{tag}{capped}"
+
+
+def _cash_str(value: object) -> str:
+    """Compact money string (display only — the payload stays Decimal)."""
+    try:
+        d = Decimal(str(value).strip())
+    except (InvalidOperation, ValueError):
+        return str(value)
+    if not d.is_finite():
+        return str(value)
+    text = format(d, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
 
 
 def _brief_lines(briefs: dict[str, object] | None) -> list[str]:

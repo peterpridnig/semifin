@@ -90,6 +90,10 @@ HOLD_MD = FIXTURE_MD.replace(
     "_no levels — deterministic floor (§6.3), nothing invented_\n",
 )
 
+# §7.2d S25b: a Swiss-venue proposal — levels are the CHF venue quote, the
+# account cash stays EUR (same fixture body, only the symbol changes)
+FIXTURE_MD_CHF = FIXTURE_MD.replace("IFX.DE", "AMS.SW")
+
 
 # ------------------------------------------------------------------ parsing
 
@@ -245,6 +249,37 @@ def test_render_html_escapes_payload_html():
     html = proposal_html.render_html(hostile)
     assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;" in html
+
+
+# -------------------------------------------------- §7.2d EUR-only display
+
+
+def test_render_html_eur_levels_show_account_currency_note():
+    html = proposal_html.render_html(FIXTURE_MD)
+    assert "Figures are EUR (account currency" in html
+    assert "venue quote —" not in html  # no CHF/USD tag on EUR symbols
+    # no foreign-currency cash or quote tags anywhere on the page
+    for ccy in ("CHF", "USD"):
+        assert f"{ccy} venue quote" not in html
+
+
+def test_render_html_chf_venue_quote_tagged_eur_cash_stated():
+    p = proposal_html.parse_proposal_markdown(FIXTURE_MD_CHF)
+    html = proposal_html.render_html(FIXTURE_MD_CHF)
+    assert p.quote_ccy == "CHF"
+    # ladder entry row carries the venue-quote tag (secondary, not headline)
+    assert "CHF venue quote" in html
+    # but the page states the EUR cash side and hides the foreign tag from
+    # becoming a bare CHF sum
+    assert "EUR cash" in html or "EUR (account" in html
+    assert "Cash (CHF)" not in html and "Cash (USD)" not in html
+
+
+def test_render_html_derivations_name_quote_currency():
+    html = proposal_html.render_html(FIXTURE_MD_CHF)
+    assert "CHF venue quote" in html
+    assert "Cash impact on the account is\nEUR" not in html  # no literal linebreak
+    assert "Cash impact on the account is EUR" in html
 
 
 def test_render_html_uses_shared_stylesheet_module():

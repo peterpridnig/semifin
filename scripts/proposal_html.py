@@ -59,6 +59,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.styles import escape_html, page_shell
 from src.db import default_path
 from src.display_time import ts_local
+from src.proposal_render import quote_ccy as _quote_ccy_of
+
+
+def quote_ccy(symbol: str) -> str:
+    """Venue quote of ``symbol`` (re-exported heuristic; §7.2d)."""
+    return _quote_ccy_of(symbol)
+
 
 try:  # S22 anatomy: store-backed; any defect ⇒ section omitted (page safe)
     from scripts import proposal_anatomy
@@ -279,6 +286,9 @@ class ParsedProposal:
         head = _SYMBOL_LINE_RE.search(md)
         self.symbol: str = head.group(1) if head else "?"
         self.created_ts: str = head.group("ts") if head else ""
+        # §7.2d: venue quote of the level figures (suffix heuristic, same
+        # rule the trade CLI and the markdown renderer apply)
+        self.quote_ccy: str = quote_ccy(self.symbol)
         m = _ID_LINE_RE.search(md)
         self.proposal_id: str = m.group(1) if m else ""
         m = _ACTION_LINE_RE.search(md)
@@ -405,6 +415,7 @@ def derive_metrics(
     return {
         "action": action,
         "symbol": symbol,
+        "quote_ccy": quote_ccy(symbol),
         "per_share_qty": Decimal(per_share) if per_share is not None else None,
         "qty": qty,
         "risk_unit": risk_unit,
@@ -569,6 +580,17 @@ def _levels_table_html(p: ParsedProposal) -> str:
             " floor (§6.3), nothing invented.</em></p></div>"
         )
     ladder = ladder_html(p)
+    # §7.2d: the per-share figures are venue-quote money — say which; the
+    # EUR cash side lives in the sizing/derivations notes, never a foreign
+    # bare sum.
+    if p.quote_ccy == "EUR":
+        ccy_note = "<p>Figures are EUR (account currency, §7.2d).</p>"
+    else:
+        ccy_note = (
+            f"<p>Per-share figures are the <b>{escape_html(p.quote_ccy)}</b> "
+            "venue quote — the EUR cash paid is converted at the offline "
+            "§7 rate (§7.2d); the account balance itself is EUR.</p>"
+        )
     trs = "\n".join(
         f'<tr><th>{escape_html(k)}</th><td class="mono">{escape_html(v)}</td></tr>'
         for k, v in rows
@@ -577,6 +599,7 @@ def _levels_table_html(p: ParsedProposal) -> str:
         '<div class="card"><h2>📍 The price map — where to get in, where to'
         " get out</h2>"
         + ladder
+        + ccy_note
         + f"<table><thead><tr><th>level</th><th>value</th></tr></thead>"
         f"<tbody>{trs}</tbody></table></div>"
     )
@@ -611,10 +634,16 @@ def ladder_html(p: ParsedProposal) -> str:
             " · take profit here</span></li>"
         )
     if entry is not None:
+        tag = (
+            ""
+            if d["quote_ccy"] == "EUR"
+            else f' · {escape_html(str(d["quote_ccy"]))} venue quote'
+        )
         li.append(
             f'<li class="en"><span class="price">{fmt2(entry)}</span>'
             " 🟦 Entry zone"
-            '<span class="tag">buy "around here" — not one exact price</span></li>'
+            '<span class="tag">buy "around here" — not one exact price'
+            f"{tag}</span></li>"
         )
     if d["stop"] is not None:
         li.append(
@@ -722,14 +751,22 @@ def _derivations_html(p: ParsedProposal) -> str:
         ),
     ]
     label_html = '<p><span class="pill info">' + escape_html(DATA_LABEL) + "</span></p>"
+    qccy = str(d.get("quote_ccy") or "EUR")
+    ccy_clause = (
+        "money in the entry currency"
+        if qccy == "EUR"
+        else f"money in the {escape_html(qccy)} venue quote"
+    )
     return (
         '<div class="card"><h2>Derivations</h2>'
         f"{label_html}"
         f'<div class="numbers">{"".join(num_cards)}</div>'
-        "<p>Position arithmetic: `size_hint` read as money in the entry"
-        " currency; share count floored. The `size_hint` sentence in the"
-        " proposal text is always the authoritative statement. If a figure"
-        " shows <em>n/a</em>, the proposal carries no such number.</p>"
+        "<p>Position arithmetic: `size_hint` read as"
+        f" {ccy_clause}; share count floored. Cash impact on the account is"
+        " EUR (§7.2d) — converted at the offline rate noted in the trade"
+        " note. The `size_hint` sentence in the proposal text is always the"
+        " authoritative statement. If a figure shows <em>n/a</em>, the"
+        " proposal carries no such number.</p>"
         "</div>"
     )
 

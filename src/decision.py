@@ -868,6 +868,9 @@ def assemble(  # noqa: PLR0913, PLR0915, PLR0912 — §4.4 pipeline is one flat,
     out["_score"] = str(score)
     out["_flags"] = flags
     out["_stale_kinds"] = stale_kinds
+    # §7.2d: the settled EUR balance rides along as a display extra —
+    # renderers show cash in EUR only (sum over cash == the one EUR key).
+    out["_cash_eur"] = str(depot_state.cash_total_eur())
     out["_gate_results"] = [
         {"ok": g.ok, "rule_id": g.rule_id, "action": g.action, "message": g.message}
         for g in gate_results
