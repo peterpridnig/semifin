@@ -196,6 +196,17 @@ def test_derive_metrics_missing_input_renders_na_gracefully():
     assert d["confidence_pct"] == "36.67%"
 
 
+def test_derive_metrics_sell_size_hint_is_share_count():
+    # §8.1: SELL size_hint is the whole-position share count, not a capital
+    # budget — MXL SELL 46 @ $41.45 was 'Position size: n/a' before.
+    d = proposal_html.derive_metrics(
+        "SELL", "MXL", "$ 41.45", "$ 39.38", ["$ 54.82", "$ 58.96"], "46", "0.5"
+    )
+    assert d["qty"] == Decimal(46)
+    assert d["risk_capital"] == Decimal(46) * (Decimal("41.45") - Decimal("39.38"))
+    assert d["reward_capital"][0] == Decimal(46) * (Decimal("54.82") - Decimal("41.45"))
+
+
 def test_derive_metrics_confidence_outside_ratio_flags_note():
     d = proposal_html.derive_metrics("BUY", "S", "1", "0.9", ["2"], "1", "5")
     assert d["confidence_pct"] is None

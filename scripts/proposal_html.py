@@ -401,14 +401,22 @@ def derive_metrics(
     is a decimal-str or ``None`` (the consumer renders "n/a" then). Order:
     per-share quantity → risk capital → reward capital → reward-to-risk
     (targets in level-table order). No market data, no external input.
+
+    Size semantics differ per action (§8.1): a BUY's size_hint is a
+    capital budget (per-share qty = floor(size / entry)); a SELL's
+    size_hint already IS the share count (whole-position exit), so it is
+    taken literally.
     """
     d_entry, d_stop = _dec(entry), _dec(stop)
     sizes = [_dec(t) for t in targets or []]
     d_size = _dec(size_hint)
     d_conf = _dec(confidence)
     per_share: Decimal | None = None
-    if d_size is not None and d_entry is not None and d_entry > 0:
-        per_share = (d_size / d_entry).to_integral_value(rounding=ROUND_DOWN)
+    if d_size is not None and action.strip().upper() != "SELL":
+        if d_entry is not None and d_entry > 0:
+            per_share = (d_size / d_entry).to_integral_value(rounding=ROUND_DOWN)
+    elif d_size is not None and d_size > 0:  # SELL: shares, not capital
+        per_share = d_size
     qty: Decimal | None = per_share if per_share is not None and per_share > 0 else None
     risk_unit: Decimal | None = (
         d_entry - d_stop if d_entry is not None and d_stop is not None else None
