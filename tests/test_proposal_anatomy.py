@@ -13,11 +13,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
+from decimal import Decimal
+
 import proposal_html
 import pytest
 
-from scripts import proposal_anatomy  # identity proposal_html binds to
+from scripts import (
+    proposal_anatomy,  # identity proposal_html binds to
+    trade,
+)
 from src import candles
+from tests.test_proposal_html import SELL_MD
 
 BAR = tuple[str, str, str, str, str, int]  # (ts, o, h, low, c, vol)
 
@@ -140,6 +146,133 @@ def test_anatomy_html_none_on_missing_store(tmp_path: Path):
     assert proposal_anatomy.anatomy_section_html(data) is None
 
 
+# --- currency-signed level cells (§7.2d display copy) --------------------
+
+
+_INTL_BARS: list[BAR] = [
+    ("2026-12-22T23:00:00+00:00", "56.20", "57.30", "55.90", "56.87", 0),
+    ("2026-12-23T23:00:00+00:00", "55.50", "56.40", "54.90", "58.80", 0),
+    ("2026-12-24T23:00:00+00:00", "55.00", "56.20", "53.90", "54.03", 0),
+]
+
+
+def test_anatomy_data_parses_currency_signed_levels(tmp_path: Path):
+    # §7.2d since the fix, level cells carry currency signs in the markdown;
+    # the anatomy must not silently drop them (live INTC page regression)
+    _store(tmp_path, _INTL_BARS, "INTC")
+    data = proposal_anatomy.anatomy_data(
+        "INTC",
+        "$ 56.8699989319",
+        "$ 54.026498985305",
+        ["$ 58.8", "$ 63.06"],
+        tmp_path,
+    )
+    assert data is not None
+    by_kind = {lv["kind"]: lv for lv in data["levels"]}
+    assert by_kind["entry"]["value"] == __import__("decimal").Decimal("56.8699989319")
+    assert by_kind["entry"]["close_ts"] == "2026-12-22T23:00:00+00:00"
+    assert by_kind["target_1"]["close_ts"] == "2026-12-23T23:00:00+00:00"
+    assert by_kind["stop"]["close_ts"] is None  # 54.0265 ≠ close 54.03
+
+
+def test_unsign_money_tolerant_variants():
+    f = proposal_anatomy._unsign_money
+    assert f("$ 56.87") == Decimal("56.87")
+    assert f("€48.68") == Decimal("48.68")
+    assert f("CHF 16.69") == Decimal("16.69")
+    assert f("-$ 12,345.50") == Decimal("-12345.50")
+    assert f("48.68") == Decimal("48.68")
+    assert f(None) is None
+    assert f("junk") is None
+
+
+def test_section_renders_lines_for_signed_levels(tmp_path: Path):
+    _store(tmp_path, _INTL_BARS, "INTC")
+    data = proposal_anatomy.anatomy_data(
+        "INTC", "$ 56.87", "$ 54.03", ["$ 58.80"], tmp_path
+    )
+    html = proposal_anatomy.anatomy_section_html(data)
+    assert html and "Entry $ 56.87" in html and "Target 1 $ 58.80" in html
+    assert html.count("<line") == 3 + 3  # 3 candles + 3 level lines
+
+
+# --- SELL labels (Option B mirrored) -------------------------------------
+
+
+def test_section_sell_relabels_levels(tmp_path: Path):
+    _store(tmp_path, _INTL_BARS, "INTC")
+    data = proposal_anatomy.anatomy_data(
+        "INTC",
+        "$ 56.8699989319",
+        "$ 54.026498985305",
+        ["$ 58.8", "$ 63.06"],
+        tmp_path,
+        action="SELL",
+    )
+    html = proposal_anatomy.anatomy_section_html(data)
+    assert html is not None
+    assert "Entry €" in html or "Entry $" in html or "Entry" not in html
+    for lab in ("Exit zone", "Floor", "Upside 1", "Upside 2"):
+        assert lab in html
+    assert "Target 2" not in html and "Entry" not in html.split("</svg>")[0]
+    # badges in the bar table use the SELL wording too
+    assert '<span class="pill ok">Exit zone</span>' in html
+
+
+def test_section_buy_labels_unchanged(tmp_path: Path):
+    _store(tmp_path, _INTL_BARS, "INTC")
+    data = proposal_anatomy.anatomy_data(
+        "INTC", "$ 56.87", "$ 54.03", ["$ 58.80"], tmp_path, action="BUY"
+    )
+    html = proposal_anatomy.anatomy_section_html(data)
+    assert html and "Entry $ 56.87" in html and "Target 1 $ 58.80" in html
+    assert "Exit zone" not in html
+    # fixture carries no explicit action — BUY is the default
+    legacy = proposal_anatomy.anatomy_data(
+        "INTC", "$ 56.87", None, ["$ 58.80"], tmp_path
+    )
+    assert legacy["action"] == "BUY"
+
+
+# --- §7.2d display conversion to EUR -------------------------------------
+
+
+def test_section_converts_usd_to_eur_with_rates(tmp_path: Path):
+    _store(tmp_path, _INTL_BARS, "INTC")
+    data = proposal_anatomy.anatomy_data(
+        "INTC", "$ 56.87", "$ 54.03", ["$ 58.80"], tmp_path
+    )
+    html = proposal_anatomy.anatomy_section_html(data, {"USD": Decimal("0.9")})
+    assert html is not None
+    assert "Entry €51.18" in html  # 56.87 × 0.9
+    assert "Target 1 €52.92" in html  # 58.80 × 0.9
+    assert "Stop €48.63" in html  # 54.03 × 0.9 = 48.627 → €48.63
+    assert (
+        "Display converted to &euro; at the offline &sect;7 rate (0.90 &euro; per 1 USD)"
+        in html
+    )
+    # table cells carry € too (venue OHLC converted, venue numbers 1:1 here)
+    assert 'class="mono">€56.20</td>' in html
+    assert 'class="mono">€55.90</td>' in html
+
+
+def test_section_without_rates_keeps_venue_currency(tmp_path: Path):
+    _store(tmp_path, _INTL_BARS, "INTC")
+    data = proposal_anatomy.anatomy_data("INTC", "$ 56.87", None, ["$ 58.80"], tmp_path)
+    html = proposal_anatomy.anatomy_section_html(data, None)
+    assert html and "Entry $ 56.87" in html  # never invents, never n/a
+    assert "Display converted" not in html
+
+
+def test_section_eur_symbol_not_double_converted(tmp_path: Path):
+    _store(tmp_path, _bars(), "IFX.DE")  # EUR venue
+    data = proposal_anatomy.anatomy_data(
+        "IFX.DE", "48.68", "46.24", ["50.00"], tmp_path
+    )
+    html = proposal_anatomy.anatomy_section_html(data, {"USD": Decimal("0.9")})
+    assert html and "Entry €48.68" in html  # EUR venue: rate map ignored
+
+
 # --- page integration ----------------------------------------------------
 
 
@@ -193,3 +326,41 @@ def test_render_page_with_missing_store_omits_anatomy_gracefully(
     html = proposal_html.render_html(_LEVELS_MD)  # store never created
     assert proposal_anatomy.ANATOMY_MARKER not in html
     assert "Proposal IFX.DE · BUY" in html  # page still renders fully
+
+
+# --- page integration: SELL + §7.2d display conversion -------------------
+
+
+@pytest.fixture()
+def _rates_env():
+    """Deterministic offline §7 rate map for the page-render tests."""
+    trade.set_offline_rates({"USD": Decimal("0.9")})
+    yield
+    trade.set_offline_rates(None)
+
+
+def test_render_sell_page_anatomy_uses_sell_labels(_candles_env, _rates_env):
+    html = proposal_html.render_html(SELL_MD)
+    assert proposal_anatomy.ANATOMY_MARKER in html
+    assert "Exit zone" in html and "Upside 1" in html and "Floor" in html
+
+
+def test_render_sell_page_anatomy_shows_eur(_candles_env, _rates_env):
+    html = proposal_html.render_html(SELL_MD)
+    assert "€" in html.split("Anatomy")[1]  # anatomy figures carry €
+    assert "Display converted to &euro;" in html
+
+
+def test_render_page_anatomy_buy_eur_venue_unaffected(_candles_env, _rates_env):
+    html = proposal_html.render_html(_LEVELS_MD)
+    assert "Entry €48.68" in html  # EUR venue — §7 rate map is USD-sourced
+
+
+def test_render_page_anatomy_without_rate_store_keeps_usd(
+    tmp_path, _candles_env, monkeypatch
+):
+    # point the real offline reader at an empty lab dir ⇒ USD absent ⇒ §11
+    monkeypatch.setattr(trade, "_CANDLES_DIR", tmp_path / "no-store")
+    monkeypatch.setattr(trade, "_OFFLINE_RATES", None)
+    html = proposal_html.render_html(SELL_MD)
+    assert "Exit zone $" in html and "Upside 1 $" in html  # never invented

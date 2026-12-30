@@ -77,6 +77,21 @@ except ImportError:  # pragma: no cover — keeps the explainer self-contained
     _anatomy_data = None
     _anatomy_html = None
 
+try:  # §7.2d anatomy display conversion — sanctioned offline §7 rate source
+    from scripts.trade import _offline_rates as _offline_rates_fn
+except Exception:  # pragma: no cover — trade.py unavailable ⇒ venue currency
+    _offline_rates_fn = None
+
+
+def _offline_rates() -> dict[str, Decimal] | None:
+    """Safely read the offline §11/§7 rate map (never fetch, never invent)."""
+    if _offline_rates_fn is None:
+        return None
+    try:
+        return _offline_rates_fn()
+    except Exception:
+        return None
+
 
 def _read_text(path: Path) -> str | None:
     """File read or None (OSError-safe — the explainer must stay reachable)."""
@@ -541,10 +556,12 @@ def _anatomy_card_html(p: ParsedProposal) -> str | None:
             p.stop or None,
             [t for t in p.targets if t],
             dir_,
+            action=p.action,
         )
+        rates = _offline_rates()
     except Exception:
         return None
-    return _anatomy_html(data)
+    return _anatomy_html(data, rates)
 
 
 def default_candles_dir() -> str:

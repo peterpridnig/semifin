@@ -24,6 +24,7 @@ the visible window".
 
 from __future__ import annotations
 
+import re
 import sys
 from decimal import Decimal
 from pathlib import Path
@@ -55,6 +56,33 @@ ANATOMY_MARKER = '<div data-semifin-marker="proposal-anatomy"></div>'
 
 _DEC_EPSILON = Decimal("0.00001")  # closes carry <=10 frac digits from yf
 
+_DEC_UNSIGN_RE = re.compile(r"^(?P<sign>[-+])?\s*(?:€|\$|CHF|EUR|USD)\s?(?P<amt>.+)$")
+
+
+def _unsign_money(value: object) -> Decimal | None:
+    """Decimal out of a level cell, tolerating §7.2d display copy.
+
+    Levels arrive as bare decimal (§11 storage) or currency-signed
+    markdown copy ("$ 56.87", "€48.68", "CHF 16.69") — the renderer's
+    ``_dec`` carries the same tolerance (§7.2d shipped currency-signed
+    level cells; anatomy must not silently drop them)."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    try:
+        d = Decimal(text)
+    except Exception:
+        m = _DEC_UNSIGN_RE.match(text)
+        if m is None:
+            return None
+        amount = m.group("amt").replace(",", "").replace("\u00a0", "").strip()
+        try:
+            d = Decimal(f"{m.group('sign') or ''}{amount}")
+        except Exception:
+            return None
+    return d if d.is_finite() else None
+
+
 # --- data assembly -----------------------------------------------------------
 
 
@@ -65,25 +93,29 @@ def anatomy_data(
     targets: list[object],
     candles_dir: Path,
     bars_limit: int = ANATOMY_BARS,
+    action: str = "BUY",
 ) -> dict[str, Any] | None:
     """Read the candle store and match the proposal's levels to bars.
 
     Returns ``None`` on *any* failure (missing/empty store, unreadable
     rows, fewer than 2 bars — a chart needs a window). Output::
 
-        {"symbol": str, "bars": [{"ts","open","high","low","close"}…],
-         "newest_ts": str,
-         "levels": [{"kind": "entry|target_1|target_2|stop", "value": Decimal,
+        {"symbol": str, "action": str, "bars": [{…}…], "newest_ts": str,
+         "levels": [{"kind": "entry|target_1|stop", "value": Decimal,
                      "close_ts": str|None}…]}
 
     Bars are the most recent ``bars_limit`` closes **oldest→newest**; each
     level records the ts of the newest bar whose close equals the level
     (decimal compare, epsilon tolerance) — ``None`` when unmatched.
+    Currency-signed level cells (§7.2d) parse; unparsable ones are skipped
+    (nothing invented).
     """
     if bars_limit < 2:
         return None
-    d_entry, d_stop = _dec(entry), _dec(stop)
-    d_targets = [t for t in (_dec(x) for x in (targets or [])) if t is not None]
+    d_entry, d_stop = _unsign_money(entry), _unsign_money(stop)
+    d_targets = [
+        t for t in (_unsign_money(x) for x in (targets or [])) if t is not None
+    ]
     path = candle_path(Path(candles_dir), symbol)
     if not path.exists():
         return None
@@ -122,6 +154,7 @@ def anatomy_data(
         )
     return {
         "symbol": symbol,
+        "action": str(action).strip().upper(),
         "bars": [
             {
                 "ts": str(r[0]),
@@ -140,13 +173,17 @@ def anatomy_data(
 # --- SVG rendering -----------------------------------------------------------
 
 
-def anatomy_section_html(data: dict[str, Any] | None) -> str | None:
+def anatomy_section_html(
+    data: dict[str, Any] | None, fx_rates: dict[str, Decimal] | None = None
+) -> str | None:
     """Anatomy dict → HTML section (inline SVG + bar table), or ``None``.
 
     The chart is a plain inline SVG (no JS, no external assets — the
     published page stays self-contained). Level lines: solid when the
     close-matched bar lies inside the window (tagged with its date + the
-    anatomy badge), dashed when the level is off-window.
+    anatomy badge), dashed when the level is off-window. All venue-currency
+    figures display in EUR (§7.2d) when the caller supplies the offline
+    ``fx_rates`` map; without rates the venue currency is kept.
     """
     if not data or not (bars := data.get("bars")) or len(bars) < 2:
         return None
@@ -156,6 +193,8 @@ def anatomy_section_html(data: dict[str, Any] | None) -> str | None:
             data.get("levels") or [],
             data["newest_ts"],
             str(data.get("symbol") or "?"),
+            str(data.get("action") or "BUY"),
+            fx_rates,
         )
     except Exception:  # render defect ⇒ omit the section, never break the page
         return None
@@ -166,14 +205,25 @@ def _render(
     levels: list[dict[str, Any]],
     newest_ts: str,
     symbol: str = "?",
+    action: str = "BUY",
+    fx_rates: dict[str, Decimal] | None = None,
 ) -> str:
     quote = ccy_of(symbol)
-    lows = [Decimal(str(b["low"])) for b in bars]
-    highs = [Decimal(str(b["high"])) for b in bars]
+    action = str(action).strip().upper()
+    # §7.2d display conversion: venue figures render in EUR (the account's
+    # settlement currency) via the caller-supplied offline rate map; absent
+    # rate ⇒ venue currency kept (never an invented mark, §11).
+    rate = (fx_rates or {}).get(quote.strip().upper()) if quote != "EUR" else None
+
+    def eur(value: Decimal) -> Decimal:
+        return value if rate is None else value * rate
+
+    lows = [eur(Decimal(str(b["low"]))) for b in bars]
+    highs = [eur(Decimal(str(b["high"]))) for b in bars]
     plot_levels = [
         {
             "kind": lv["kind"],
-            "value": Decimal(str(lv["value"])),
+            "value": eur(Decimal(str(lv["value"]))),
             "close_ts": lv["close_ts"],
         }
         for lv in levels
@@ -192,6 +242,14 @@ def _render(
 
     def y(v: Decimal) -> int:
         return int(T + (hi - v) / (hi - lo) * plot_h)
+
+    disp_ccy = "EUR" if rate is not None else quote
+    rate_note = (
+        ""
+        if rate is None
+        else f" Display converted to &euro; at the offline &sect;7 rate"
+        f" ({_fmt(rate)} &euro; per 1 {quote})."
+    )
 
     span = max(1, plot_w // len(bars))
     body_w = int(span * 0.6)
@@ -230,7 +288,7 @@ def _render(
     for lv in plot_levels:
         yy = y(lv["value"])
         color = _color_for(lv["kind"])
-        label = _label_for(lv["kind"])
+        label = _label_for(lv["kind"], action)
         dash = "" if lv["close_ts"] else ' stroke-dasharray="6 4"'
         parts.append(
             f'<line x1="{L}" y1="{yy}" x2="{W - R + 24}" y2="{yy}"'
@@ -238,21 +296,22 @@ def _render(
         )
         parts.append(
             f'<text x="{W - R + 30}" y="{yy + 4}" font-size="11" fill="{color}">'
-            f"{escape_html(label)} {signed(_fmt(lv['value']), quote)}</text>"
+            f"{escape_html(label)} {signed(_fmt(lv['value']), disp_ccy)}</text>"
         )
     parts.append("</svg>")
-    table = _bars_table_html(bars, plot_levels)
+    table = _bars_table_html(bars, plot_levels, disp_ccy, action)
     note = (
         f'<p class="small">Data as of {escape_html(_ts_date(newest_ts))} — the'
         " candle store's newest daily bar. Levels are the proposal's own"
         " numbers; a level line is solid when the matching close falls inside"
-        " this window. Nothing recomputed — presentation support only.</p>"
+        " this window. Nothing recomputed — presentation support only."
+        f"{rate_note}</p>"
     )
     return (
         f'{ANATOMY_MARKER}<div class="card"><h2>🕯 Anatomy — the candles behind'
         f" the levels</h2>"
         f'<div class="anatomy-chart">{"".join(parts)}</div>'
-        f"{_legend_html()}{table}{note}</div>"
+        f"{_legend_html(action)}{table}{note}</div>"
     )
 
 
@@ -277,22 +336,37 @@ _LEVEL_LABELS: dict[str, str] = {
     "stop": "Stop",
 }
 
+#: SELL relabeling mirrors §7.2d Option B on the price-map card:
+#: the proposal's levels table then reads exit_zone/floor/upside_N.
+_LEVEL_LABELS_SELL: dict[str, str] = {
+    "entry": "Exit zone",
+    "stop": "Floor",
+    "target": "Upside",
+}
 
-def _label_for(kind: str) -> str:
-    if kind in _LEVEL_LABELS:
-        return _LEVEL_LABELS[kind]
+
+def _label_for(kind: str, action: str = "BUY") -> str:
+    labels = _LEVEL_LABELS_SELL if action.strip().upper() == "SELL" else _LEVEL_LABELS
+    if kind in labels:
+        return labels[kind]
     if kind.startswith("target_"):
-        return f"Target {kind.split('_', 1)[1]}"
+        word = labels.get("target", "Target")
+        return f"{word} {kind.split('_', 1)[1]}"
     return kind
 
 
-def _bars_table_html(bars: list[dict[str, Any]], levels: list[dict[str, Any]]) -> str:
+def _bars_table_html(
+    bars: list[dict[str, Any]],
+    levels: list[dict[str, Any]],
+    disp_ccy: str = "USD",
+    action: str = "BUY",
+) -> str:
     badges: dict[str, list[str]] = {}
     for lv in levels:
         ts = lv["close_ts"]
         if not ts:
             continue
-        badges.setdefault(ts, []).append(_label_for(lv["kind"]))
+        badges.setdefault(ts, []).append(_label_for(lv["kind"], action))
     glyphs = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧"]
     markers = {ts: glyphs[i] for i, ts in enumerate(badges) if i < len(glyphs)}
     rows = []
@@ -309,10 +383,11 @@ def _bars_table_html(bars: list[dict[str, Any]], levels: list[dict[str, Any]]) -
         )
         rows.append(
             f"<tr><td class=\u0022mono\u0022>{escape_html(_ts_date(ts))}</td>"
-            f"<td class=\u0022mono\u0022>{_fmt(b['open'])}</td>"
-            f"<td class=\u0022mono\u0022>{_fmt(b['high'])}</td>"
-            f"<td class=\u0022mono\u0022>{_fmt(b['low'])}</td>"
-            f"<td class=\u0022mono\u0022><b>{_fmt(b['close'])}</b>{badge_html}</td>"
+            f"<td class=\u0022mono\u0022>{signed(_fmt(b['open']), disp_ccy)}</td>"
+            f"<td class=\u0022mono\u0022>{signed(_fmt(b['high']), disp_ccy)}</td>"
+            f"<td class=\u0022mono\u0022>{signed(_fmt(b['low']), disp_ccy)}</td>"
+            f"<td class=\u0022mono\u0022><b>"
+            f"{signed(_fmt(b['close']), disp_ccy)}</b>{badge_html}</td>"
             f'<td class="mark">{mark}</td></tr>'
         )
     return (
@@ -323,11 +398,11 @@ def _bars_table_html(bars: list[dict[str, Any]], levels: list[dict[str, Any]]) -
     )
 
 
-def _legend_html() -> str:
+def _legend_html(action: str = "BUY") -> str:
     items = [
-        (_color_for("entry"), _label_for("entry")),
-        (_color_for("stop"), _label_for("stop")),
-        (_color_for("target_1"), _label_for("target_1")),
+        (_color_for("entry"), _label_for("entry", action)),
+        (_color_for("stop"), _label_for("stop", action)),
+        (_color_for("target_1"), _label_for("target_1", action)),
     ]
     lis = "".join(
         f'<li><span class="swatch" style="background:{c}"></span>{escape_html(t)}</li>'
