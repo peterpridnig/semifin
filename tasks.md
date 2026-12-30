@@ -41,9 +41,9 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S22 | Candle anatomy section in proposal HTML | ☑ | master · ☑ | 49f4789 |
 | S23 | Venue-windowing: required `venues:` map + per-venue MARK gate + PROPOSAL emission windows (review item #9) | gate✓ local (733) · master pending commit | master (serial) | — |
 | S24 | `scripts/trade.py` journal CLI (+ ledger-only depot merge) | gate✓ (767) + ruff✓ · commit | master (serial) | 4d65199 |
-| S25 | EUR-only cash convention (§7.2d): trade.py fills auto-venue-currency + EUR cash | ◐ | master (serial) · integrator | — |
-| S25b | EUR display on proposal pages | ◐ | master (serial) · integrator | — |
-| S25c | trade-howto §8 HAL contract + §1 currency semantics | ◐ | master (serial) · integrator | — |
+| S25 | EUR-only cash convention (§7.2d): trade.py fills auto-venue-currency + EUR cash | gate✓ (775) + ruff✓ · commit | master (serial) · integrator | 8994e3a |
+| S25b | EUR display on proposal + digest pages | gate✓ (779) + ruff✓ · commit | master (serial) · integrator | f3bf0be |
+| S25c | docs: howto §1/§7.1/§8 venue-price + EUR-cash semantics; runbook §11 pointer | gate✓ (779) · commit | master (serial) · integrator | — |
 
 ## Log
 
@@ -505,3 +505,12 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   (offline §7 rate, `--fx-rate` override echoed). Steps: S25 trade.py +
   schema guard, S25b EUR display on pages, S25c docs/HAL contract.
   Migration zero-loss (both depots: USD 0, no CHF key, all rows EUR).
+- 2026-12-30 — **S25 landed (EUR-only cash convention, §7.2d)**: S25
+  committed 8994e3a (trade.py venue-quote fills, EUR-only cash, `--fx-rate`,
+  loader guard rejecting non-base cash keys, config/depot.yaml + fixture
+  migrated; 775 tests + ruff + black green). S25b committed f3bf0be
+  (proposal + digest pages: venue-quote tag when ≠ EUR, EUR cash statement,
+  foreign-cash tiles suppressed; 779 tests green). S25c committed this
+  step: trade-howto §1/§7.1/§5/§8/reference rewritten to venue-price +
+  EUR-cash semantics, runbook §11 pointer added. Remaining: deploy to
+  mini + HAL's md/TOOLS.md (no `--currency` on HAL's line anymore).

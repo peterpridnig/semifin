@@ -568,4 +568,10 @@ It NEVER contacts a broker and never places orders. Symbols must be on the
 watchlist; sells require journalled history (seed older lots with
 `buy --no-cash --ts <original>`, see "Seeding an older opening lot" in the
 howto); `undo` works newest-row-only and restores the pre-fill cash value.
+
+§7.2d (S25): record prices in the **venue quote** (CHF on SIX, USD on
+Nasdaq, EUR on German venues) — never pass a currency; the CLI converts
+the cash impact to EUR (offline §7 rate, `--fx-rate` override) and the
+account keeps a single EUR balance. Fill details + rate semantics:
+`docs/trade-howto.md` §1 and §7.1.
 All numbers are exact decimals.
