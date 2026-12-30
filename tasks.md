@@ -39,13 +39,29 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S20 | CET clock for user-facing reports (storage stays UTC) | ☑ | master · ☑ | 6f3855d |
 | S21 | LEVEL naming contract: pin `support_1`/`resistance_1` in MARK prompt + derive fallback | ☑ | master (lane/s21-small merged) · ☑ | ad31756 / merged 5a02c74 |
 | S22 | Candle anatomy section in proposal HTML | ☑ | master · ☑ | 49f4789 |
-| S23 | Venue-windowing: required `venues:` map + per-venue MARK gate + PROPOSAL emission windows (review item #9) | gate✓ local (733) · master pending commit | master (serial) | — |
+| S23 | Venue-windowing: required `venues:` map + per-venue MARK gate + PROPOSAL emission windows (review item #9) | ☑ (733) — **reverted by S26** | master (serial) | be35765/e0f5e49/2abe867 |
 | S24 | `scripts/trade.py` journal CLI (+ ledger-only depot merge) | gate✓ (767) + ruff✓ · commit | master (serial) | 4d65199 |
 | S25 | EUR-only cash convention (§7.2d): trade.py fills auto-venue-currency + EUR cash | gate✓ (775) + ruff✓ · commit | master (serial) · integrator | 8994e3a |
 | S25b | EUR display on proposal + digest pages | gate✓ (779) + ruff✓ · commit | master (serial) · integrator | f3bf0be |
 | S25c | docs: howto §1/§7.1/§8 venue-price + EUR-cash semantics; runbook §11 pointer | gate✓ (779) · commit | master (serial) · integrator | — |
+| S26 | "Option C" revert: clock-blind supervisor (S23 gates removed) | gate✓ (761) + ruff✓ · commit | master (serial) · integrator | — |
 
 ## Log
+
+- 2026-12-30 (S26) — **"Option C" revert, clock-blind supervisor**:
+  user decision after HAL's *SemiFin Proposal Timing Analysis*
+  (raspi0 pub, 2026-12-29, option C). The S23a–b venue gates are
+  removed again — MARK waves by wall clock 24/7 and PROPOSAL emits at
+  any hour; night rows are governed by the §8 supersede chains +
+  Lapsed-Window Playbook. Loader back to the pre-S23 shape
+  (no `venues:` map / `timezone` / `proposal_window`; `calendar:`
+  documentation-only). Kept from S23: corrected NASDAQ open/close rows
+  (09:30–16:00, ET wall times — data hygiene). Review item #9
+  consciously RE-OPENED (budget saving forgone by design). Tests:
+  S23 gate tests + tests/test_venue_windows.py deleted; two Option C
+  pins added (MARK wave fires while the venue is closed; proposal row
+  born at night hours); 761 tests + ruff + black green. Deployed to
+  mini, `systemctl --user restart semifin` active.
 
 - 2026-12-29 (S24) — trade-entry CLI landed (`scripts/trade.py`,
   commit 4d65199): journal-only recorder for executed broker fills

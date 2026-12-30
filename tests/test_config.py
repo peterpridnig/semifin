@@ -74,7 +74,6 @@ sector:
   name: semiconductors
   index_proxies: ["^SOX"]
   keywords: [chip]
-venues: {IFX.DE: XETRA}
 feeds:
   BOGUS.TA:
     - url: "https://example.com/rss"
@@ -100,7 +99,6 @@ sector:
   name: semiconductors
   index_proxies: []
   keywords: [chip]
-venues: {IFX.DE: XETRA}
 """,
     )
     with pytest.raises(ValidationError, match="duplicate watchlist symbols"):
@@ -116,7 +114,6 @@ sector:
   name: semiconductors
   index_proxies: []
   keywords: [chip]
-venues: {IFX.DE: XETRA}
 models:
   tierA: {news: "  "}
   tierB: {}
@@ -204,8 +201,8 @@ def test_calendar_parsed_with_xetra_nasdaq_six(cfg) -> None:
     assert set(cal.exchanges) == {"XETRA", "NASDAQ", "SIX"}
     assert cal.exchanges["XETRA"].open == "09:00"
     assert cal.exchanges["XETRA"].close == "17:30"
-    assert cal.exchanges["NASDAQ"].open == "15:30"  # Berlin wall time
-    assert cal.exchanges["NASDAQ"].close == "18:00"
+    assert cal.exchanges["NASDAQ"].open == "09:30"  # US session, ET wall times
+    assert cal.exchanges["NASDAQ"].close == "16:00"
     assert cal.exchanges["SIX"].close == "17:30"
     # §4.1 lists no fixed half-days for XE/NASDAQ/SIX → none shipped
     assert cal.exchanges["NASDAQ"].half_days == []
@@ -242,7 +239,6 @@ def test_symbols_stored_normalized(tmp_path) -> None:
         """
 watchlist: [" ifx.de "]
 sector: {name: s, index_proxies: [], keywords: [c]}
-venues: {" ifx.de ": XETRA}
 """,
     )
     c = load_watchlist_config(p)
@@ -257,7 +253,6 @@ def test_normalized_key_variants_share_feeds(tmp_path) -> None:
         """
 watchlist: [IFX.DE]
 sector: {name: s, index_proxies: [], keywords: [c]}
-venues: {" ifx.de ": XETRA}
 feeds:
   " ifx.de ":
     - url: "https://example.com/ifx"
@@ -354,7 +349,6 @@ def test_fx_and_proxies_normalized(tmp_path) -> None:
         """
 watchlist: [IFX.DE]
 sector: {name: s, index_proxies: [" soxx "], keywords: [c]}
-venues: {IFX.DE: XETRA}
 fx:
  USD: " EURUSD=X "
 """,
@@ -419,7 +413,6 @@ sector:
   name: medicine
   index_proxies: ["^IXV", "IHE"]
   keywords: [pharma, biotech, medtech, clinical, FDA]
-venues: {ALV.DE: XETRA}
 models:
   tierA: {news: glm-5.3:cloud}
   tierB: {sector: glm-5.3-flash:cloud}

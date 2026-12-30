@@ -13,14 +13,6 @@ watchlist:
   - AMS.SW # ams-OSRAM — SIX (CHF), §7 mapping
   - INTC # Intel — NASDAQ (USD)
 
-# symbol → exchange key into `calendar:` (§4.1, S23a): every watchlist
-# symbol must appear here — a missing mapping is a load-time error.
-venues:
-  IFX.DE: XETRA
-  MXL: NASDAQ
-  AMS.SW: SIX
-  INTC: NASDAQ
-
 sector:
   name: semiconductors
   # relative-strength + regime benchmarks (§4.3)
@@ -55,29 +47,23 @@ fx:
   USD: EURUSD=X # required for INTC/MXL
   CHF: EURCHF=X # required if AMS.SW (SIX, CHF) stays the feed
 
-# per-exchange open/close hours + proposal emission windows (§4.1, S23;
-# all times in `timezone` (CET/Berlin): open/close gate MARK, holiday/weekend
-# closes silence MARK+PROPOSAL). A proposal_window narrows when PROPOSAL may
-# emit for that venue's symbols (supersedes the overnight chain at the window
-# open): XETRA/SIX ride the session; NASDAQ rows are written in *Berlin* time
-# (MXL/INTC: the user trades them at 16:00–18:00 CET evenings ⇒ mark-window
-# 15:30–18:00 CET = US 09:30–12:00 ET real session, emissions from 16:00 CET,
-# last at 18:00 CET — the window ends 19:00 so the 18:00 cycle still emits
-# under timer drift).
+# per-exchange open/close hours (§4.1, all local tz; half_days/holidays
+# lists are user-editable — none shipped by default). Supervisor is
+# clock-blind (S26 "Option C" revert): documentation only — no MARK or
+# PROPOSAL gate reads this block (S23 venue gates reverted; stale night
+# rows are governed by the §8 supersede chains + Lapsed-Window Playbook).
+# NASDAQ hours = the real US session, ET wall times (kept from S23a data
+# hygiene: 09:30–16:00 ET).
 calendar:
-  timezone: Europe/Berlin
   XETRA:
     open: "09:00"
     close: "17:30"
-    proposal_window: "09:30-17:30"
   NASDAQ:
-    open: "15:30"
-    close: "18:00"
-    proposal_window: "16:00-19:00"
+    open: "09:30"
+    close: "16:00"
   SIX:
     open: "09:00"
     close: "17:30"
-    proposal_window: "09:30-17:30"
 
 # §6.3 manual overrides — per-agent enable flag (e.g. disable SECTOR on tight
 # weeks; agents absent here default to enabled) and the named budget preset

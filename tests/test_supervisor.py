@@ -74,9 +74,16 @@ FRESH = (datetime.now(UTC) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"
 # --------------------------------------------------------------------------- #
 
 
-def _yaml(symbols: list[str], *, push: bool = False) -> str:
+def _yaml(
+    symbols: list[str], *, push: bool = False, calendar: str | None = None
+) -> str:
     rows = "\n".join(f"  - {s}" for s in symbols)
     extra = "enabled:\n  PUSH: true\n" if push else ""
+    cal = (
+        calendar
+        if calendar is not None
+        else "  TESTEX:\n    open: '00:00'\n    close: '23:59'\n"
+    )
     return (
         "watchlist:\n"
         f"{rows}\n"
@@ -84,11 +91,7 @@ def _yaml(symbols: list[str], *, push: bool = False) -> str:
         "  name: semiconductors\n"
         "  index_proxies: ['^SOX']\n"
         "  keywords: [semiconductor]\n"
-        "venues:\n" + "".join(f"  {s}: TESTEX\n" for s in symbols) + "calendar:\n"
-        "  timezone: Europe/Berlin\n"
-        "  TESTEX:\n"
-        "    open: '00:00'\n"
-        "    close: '23:59'\n" + extra
+        "calendar:\n" + cal + extra
     )
 
 
@@ -1193,80 +1196,45 @@ def test_run_once_proposal_passes_fx_rates_into_assemble(
 
 
 # --------------------------------------------------------------------------- #
-# S23 venue-windowing: MARK venue gate + PROPOSAL emission window              #
+# S26 "Option C" clock-blind pins: no MARK/PROPOSAL time gates                 #
 # --------------------------------------------------------------------------- #
 
 
-def _yaml_closed(symbols: list[str]) -> str:
-    """_yaml() with TESTEX open only 09:00–17:00 and windows 10:00–16:30.
-
-    T0 is 14:00 UTC == 15:00 CET on a Monday, so market hours hold but the
-    proposal window is closed at 15:00 (window ends 16:30? no — 15:00 is
-    inside it; the caller must shift the clock past 16:30 to close it).
-    """
-    rows = "\n".join(f"  - {s}" for s in symbols)
-    return (
-        "watchlist:\n"
-        f"{rows}\n"
-        "sector:\n"
-        "  name: semiconductors\n"
-        "  index_proxies: ['^SOX']\n"
-        "  keywords: [semiconductor]\n"
-        "venues:\n" + "".join(f"  {s}: TESTEX\n" for s in symbols) + "calendar:\n"
-        "  timezone: Europe/Berlin\n"
-        "  TESTEX:\n"
-        "    open: '09:00'\n"
-        "    close: '17:00'\n"
-        "    proposal_window: '10:00-16:30'\n"
+def test_tick_runs_market_wave_while_venue_closed(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    """S26 Option C pin: MARK waves by wall clock, 24/7 — a symbol whose
+    venue is outside open/close hours still waves (no venue-closed skip)."""
+    cfg_path = tmp_path / "watchlist.yaml"
+    cfg_path.write_text(
+        # TESTEX hours 09:00–17:00 in Europe/Berlin; T0 is 15:00 CET Monday
+        # — instead tick at 22:00 CET (20:00 UTC Sunday edge: closed venue)
+        _yaml(
+            ["IFX.DE"], calendar="  TESTEX:\n    open: '09:00'\n    close: '17:00'\n"
+        ),
+        encoding="utf-8",
     )
-
-
-def test_tick_skips_closed_venue_without_freezing(
-    conn: sqlite3.Connection, tmp_path: Path
-) -> None:
-    """MARK due while the venue is closed ⇒ skipped beat + timer re-mark
-    (miss counter stays 0 ⇒ ALLOWED_MISSES can never trip overnight)."""
-    cfg_path = tmp_path / "watchlist.yaml"
-    cfg_path.write_text(_yaml_closed(["IFX.DE"]), encoding="utf-8")
-    clock = _Clock(datetime(2026, 1, 5, 20, 0, tzinfo=UTC))  # 21:00 CET: closed
+    # 21:00 CET Monday 5 Jan: TESTEX closed (09:00–17:00), yet the wave runs
+    clock = _Clock(datetime(2026, 1, 5, 20, 0, tzinfo=UTC))
     state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
     sup = _make_supervisor(conn, cfg_path, wire=_wire(state, ["IFX.DE"]), clock=clock)
 
     out = asyncio.run(sup.tick_once())
 
-    assert out["paused"] is False
-    assert state["waves"] == []  # closed venue ⇒ no MARK wave at all
-    beats = _beats(conn, "MARKET-IFX.DE")
-    assert beats and beats[0]["status"] == "skipped"
-    assert "venue-closed" in (beats[0]["detail"] or "")
-    assert sup.timers.last_run["market-IFX.DE"] == clock.now
-    assert sup.timers.miss_count["market-IFX.DE"] == 0
-    assert not sup.timers.frozen("market-IFX.DE")
-
-
-def test_tick_splits_wave_when_some_venues_closed(
-    conn: sqlite3.Connection, tmp_path: Path
-) -> None:
-    """Mixed calendar: TESTEX always-open (the _yaml default) gates nothing,
-    but a second fixture with a narrow window proves the partition logic."""
-    clock = _Clock(datetime(2026, 1, 5, 15, 0, tzinfo=UTC))  # 16:00 CET: open
-    cfg_path = tmp_path / "watchlist.yaml"
-    cfg_path.write_text(_yaml(["IFX.DE"]), encoding="utf-8")
-    state: dict[str, Any] = {"waves": [], "news": [], "sector": [], "scout": []}
-    sup = _make_supervisor(conn, cfg_path, wire=_wire(state, ["IFX.DE"]), clock=clock)
-
-    out = asyncio.run(sup.tick_once())
-
-    # IFX.DE (open TESTEX) waves normally with the always-open fixture
+    # clock-blind: the wave runs anyway; no venue-closed skipped-beat exists
     assert state["waves"] == [["IFX.DE"]]
     assert out["briefs"] == ["IFX.DE"]
+    beats = _beats(conn, "MARK-IFX.DE")
+    assert beats and beats[0]["status"] == "ok"
+    assert all("venue-closed" not in (b["detail"] or "") for b in beats)
+    assert sup.timers.miss_count["market-IFX.DE"] == 0
 
 
-def test_proposal_window_closed_suppresses_write_and_push(
+def test_run_once_proposal_born_at_night_hours(
     conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """S23b: outside the emission window ⇒ no row, no file, no push; the
-    PROPOSAL beat stays 'ok' with 0 actions (the cycle itself succeeded)."""
+    """S26 Option C pin: PROPOSAL emits at any hour — a night-cycle row is
+    born (not suppressed); Lapsed-Window Playbook + supersede govern it."""
     module = _load_propose(monkeypatch, tmp_path)
     monkeypatch.setattr(src_depot, "DEPOT_PATH", FIXTURE_DEPOT_YAML)
     db_path = tmp_path / "state.db"
@@ -1274,72 +1242,29 @@ def test_proposal_window_closed_suppresses_write_and_push(
     sup_conn = open_db(db_path, check_same_thread=False)
     try:
         cfg_path = tmp_path / "watchlist.yaml"
-        cfg_path.write_text(_yaml_closed(["IFX.DE"]), encoding="utf-8")
-        # 20:30 UTC == 21:30 CET (inside mark hours? no: past 17:00 close —
-        # but the proposal gate is window-based, not close-based: 21:30 is
-        # outside 10:00–16:30 ⇒ suppressed)
+        cfg_path.write_text(
+            _yaml(
+                ["IFX.DE"],
+                calendar="  TESTEX:\n    open: '09:00'\n    close: '17:00'\n",
+            ),
+            encoding="utf-8",
+        )
+        night = _Clock(datetime(2026, 1, 4, 23, 31, tzinfo=UTC))  # 00:31 CET Mon
         sup = _make_supervisor(
             sup_conn,
             cfg_path,
-            clock=_Clock(datetime(2026, 1, 5, 20, 30, tzinfo=UTC)),
+            clock=night,
             propose_module=module,
             repo_root=tmp_path,
         )
-        calls = _spawn_sentinel(monkeypatch)
-
         out = asyncio.run(sup.run_once("proposal"))
 
-        assert out["written"] == []
-        assert calls == []  # nothing rendered ⇒ nothing pushed
-        assert not (tmp_path / "results" / "proposals").exists()
-        beat = _beats(sup_conn, "PROPOSAL-IFX.DE")
-        assert beat and beat[0]["status"] == "skipped"
-        assert "venue-window-closed" in (beat[0]["detail"] or "")
-        with sqlite3.connect(db_path) as check:
-            rows = check.execute("SELECT symbol, action FROM proposals").fetchall()
-        assert rows == []
-        # per-symbol windows only narrow emission — the PROPOSAL agent beat
-        # still runs at its normal cadence (marked ok with 0 actions)
-        beats = _beats(sup_conn, "PROPOSAL")
-        assert beats and beats[0]["status"] == "ok"
-    finally:
-        sup_conn.close()
-
-
-def test_proposal_window_force_bypasses_gate(
-    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """CLI run-once --force-stale bypasses the window gate by design."""
-    module = _load_propose(monkeypatch, tmp_path)
-    monkeypatch.setattr(src_depot, "DEPOT_PATH", FIXTURE_DEPOT_YAML)
-    db_path = tmp_path / "state.db"
-    _seed_briefs(db_path, FRESH, symbol="IFX.DE")
-    sup_conn = open_db(db_path, check_same_thread=False)
-    try:
-        cfg_path = tmp_path / "watchlist.yaml"
-        cfg_path.write_text(_yaml_closed(["IFX.DE"]), encoding="utf-8")
-        sup = _make_supervisor(
-            sup_conn,
-            cfg_path,
-            clock=_Clock(datetime(2026, 1, 5, 20, 30, tzinfo=UTC)),  # closed
-            propose_module=module,
-            repo_root=tmp_path,
-        )
-        calls = _spawn_sentinel(monkeypatch)
-
-        out = asyncio.run(sup.run_once("proposal"))  # force path below
-
-        # manual run-once without force ⇒ still suppressed (gate covers it)
-        assert out["written"] == [] and calls == []
-
-        written = sup.run_proposal_cycle(force=True)
-
-        assert len(written) == 1
-        symbol, action, path = written[0]
-        assert (symbol, action) == ("IFX.DE", "BUY")
-        assert path.exists()
+        assert len(out["written"]) == 1  # night row IS born (clock-blind)
         with sqlite3.connect(db_path) as check:
             rows = check.execute("SELECT symbol, action FROM proposals").fetchall()
         assert rows == [("IFX.DE", "BUY")]
+        beats = _beats(sup_conn, "PROPOSAL")
+        assert beats and beats[0]["status"] == "ok"
+        assert all("window-closed" not in (b["detail"] or "") for b in beats)
     finally:
         sup_conn.close()

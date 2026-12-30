@@ -1293,43 +1293,50 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
 risk land early — `config/depot.yaml` primary, `holdings` table as merged
 secondary ledger, no longer separately deferred.)*
 
-### Stage G — venue-windowing (S23)
+### Stage G — venue-windowing (S23, reverted by S26)
 
-- ◐ **[S23a–c] Venue-windowing: per-venue MARK gate + PROPOSAL emission
-  windows** (~½d) — closes full-proposal-review item #9. `watchlist.yaml`
-  gains a required top-level `venues:` map (symbol → exchange key into
+- ☑ **[S23a–c] Venue-windowing: per-venue MARK gate + PROPOSAL emission
+  windows** (~½d) — closed full-proposal-review item #9. `watchlist.yaml`
+  gained a required top-level `venues:` map (symbol → exchange key into
   `calendar:`; missing mapping = load-time error, §11 fail-fast philosophy,
   keeps sector swaps yaml-only) and a required `calendar.timezone`; each
-  exchange optionally carries `proposal_window: "HH:MM-HH:MM"` (narrower
+  exchange optionally carried `proposal_window: "HH:MM-HH:MM"` (narrower
   than open/close; missing ⇒ proposals follow open/close hours; windows
-  must end before midnight — no wraps). Two gates in the supervisor:
+  had to end before midnight — no wraps). Two gates in the supervisor:
   (1) **MARK venue gate** in `tick_once` — closed-venue symbols skip the
-  wave with a `venue-closed` skipped-beat and timer re-mark (the §5 miss
-  counter never advances ⇒ closed hours can never freeze an agent);
-  open-venue symbols wave normally; closed-only roster ⇒ no market task.
+  wave with a `venue-closed` skipped-beat and timer re-mark;
   (2) **PROPOSAL emission-window gate** in `run_proposal_cycle` — outside
-  the venue window: no row, no file, no push, and the deterministic floor
-  is suppressed too (overnight bars must not re-appear as tradable levels;
-  supersedes the §8 night-chain at the window open instead of fighting it);
-  per-symbol skipped-beat `PROPOSAL-<symbol>` keeps visibility; `force=True`
-  (CLI `run-once --force-stale`) bypasses by design (manual override).
-  Shipped windows (Europe/Berlin): XETRA/SIX open 09:00–17:30, emission
-  09:30–17:30; NASDAQ 15:30–18:00 mark-hours (= US 09:30–12:00 ET real
-  session; informational v1) with emission 16:00–19:00 — the MXL/INTC
-  evening window the user approved (trades 16:00–18:00 CET; the window
-  spans 3 h so hourly cycles can never fall out of a defined window).
-  NEWS/SECTOR/SCOUT stay 24/7 (v1); R7 size factor unchanged.
-  *Done:* loader schema (VenuesConfig, CalendarHours.proposal_window,
-  CalendarConfig.timezone with venue_open/venue_window gates) +
-  fail-fast coverage validator; shipped config updated (venues map +
-  Berlin windows + NASDAQ rows corrected from ET-style to Berlin wall
-  times); supervisor gates + per-symbol beats; 20 new tests
-  (tests/test_venue_windows.py, tests/test_supervisor.py gate tests);
-  733 tests green + ruff/black clean; 19-proposal production replay:
-  4/19 emit (Mon 2026-12-28 10:15–16:11 CET, all in-session), 15/19
-  suppressed (night/weekend rows incl. all Dec-25 holiday rows and the
-  00:31/01:31/04:32 night chain) — matching the morning-analysis count
-  (15/79% born while Xetra closed) one-for-one.
+  the venue window: no row, no file, no push, deterministic floor
+  suppressed too; `force=True` (CLI `run-once --force-stale`) bypassed.
+  Shipped windows (Europe/Berlin): XETRA/SIX emission 09:30–17:30; NASDAQ
+  mark 15:30–18:00, emission 16:00–19:00 (user's MXL/INTC evening window).
+  *Done:* loader schema + fail-fast coverage validator; shipped config
+  (venues map + Berlin windows + NASDAQ rows corrected from ET-style to
+  Berlin wall times — the NASDAQ data-hygiene fix was **kept** in S26);
+  supervisor gates + per-symbol beats; 20 tests; 733 green + ruff/black;
+  19-proposal production replay (4/19 emit, 15/19 suppressed); deployed
+  to mini 2026-12-30 12:14 CET.
+- ☑ **[S26] "Option C" revert — clock-blind supervisor** (2026-12-30,
+  user decision after HAL's *SemiFin Proposal Timing Analysis*
+  2026-12-29, option C) — the S23 gates are removed again; research
+  first, act when the open gives liquidity. MARK waves by wall clock
+  24/7; PROPOSAL emits at any hour (the measured ~79% out-of-session
+  birth share is a property of a clock-blind hourly trigger, not a
+  fault); the §8 supersede chains refresh stale night rows within the
+  hour and the Lapsed-Window Playbook governs them. No `venues:` map is
+  required (the block is gone from shipped config); `calendar:` stays
+  as documentation-only config the loader accepts but no gate reads.
+  Kept from S23: the corrected NASDAQ open/close rows (09:30–16:00 ET
+  wall times) and all history. *Done:* supervisor gate blocks deleted
+  (MARK partition + PROPOSAL window gate incl. per-symbol skip beats);
+  loader back to pre-S23 shape (CalendarHours open/close/half_days/
+  holidays, CalendarConfig = bare exchange map, no `venues:`/`timezone`/
+  `proposal_window`); shipped yaml reverted accordingly; S23 gate tests
+  deleted and two Option C pins added (a MARK wave fires while the venue
+  is closed; a proposal row is born at night hours); 761 tests green +
+  ruff/black clean; review item #9 consciously **re-opened** — its
+  budget saving (≈ half of MARK calls, weekend synthesis burn) is
+  re-accepted as the cost of Option C.
 
 ### Stage G+ — trade-entry CLI (S24)
 
