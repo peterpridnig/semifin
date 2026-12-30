@@ -26,7 +26,7 @@ broker. A kraken-style workspace, proposals-only.
    - [4.5 SCOUT — daily sector candidates](#45-scout-llm--daily-sector-candidates-max-1%C3%97day)
 5. [Supervisor model](#5-supervisor-model)
    - [5.1 Runtime-watchlist dynamics (hot add/remove)](#51-runtime-watchlist-dynamics-hot-addremove)
-   - [5.2 Proposal push to NORI (OpenPaw)](#52-proposal-push-to-hal-openpaw--the-only-automatic-hop)
+   - [5.2 Proposal push to NORI (OpenPaw)](#52-proposal-push-to-nori-openpaw--the-only-automatic-hop)
    - [5.3 Pull HOWTO for the assistants](#53-pull-howto-for-the-assistants-market--news--sector--candidates)
 6. [Model tiers & resource management](#6-model-tiers--resource-management)
    - [6.4 Daily LLM cost estimate (Ollama Pro plan)](#64-daily-llm-cost-estimate-ollama-pro-plan)

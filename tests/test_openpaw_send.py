@@ -497,7 +497,7 @@ def test_attempt_marker_ignored_for_other_proposal_ids(
 # off the markdown's proposal id — one invocation, one cap slot, no new kv
 # keys). The envelope instructs exactly two actions: publish via the publish
 # skill (privacy gate) then mail the FULL proposal (untruncated body, link
-# trailing); if the publish write fails, HAL mails the full markdown alone
+# trailing); if the publish write fails, NORI mails the full markdown alone
 # (the user must never depend on the link).
 
 
@@ -524,7 +524,7 @@ def test_v2_envelope_contract_two_actions_and_fallback(
     # one invocation: exactly one HTML separator; the v1 §5.2 prompts ride
     # unchanged at the top (fire-discipline contract keys off them); the
     # envelope prompt is the S21b v2 wording (two payloads, two actions —
-    # no v1 "exactly one action" contradiction that HAL's LLM would obey)
+    # no v1 "exactly one action" contradiction that NORI's LLM would obey)
     assert calls.count(text) == 1 and calls == [text]
     assert text.count(openpaw_send.HTML_PAYLOAD_SEP) == 1
     assert openpaw_send.PUSH_PROMPT in text
@@ -730,7 +730,7 @@ def test_v2_pub_dir_prefers_newest_stamped_name(
 # Stage F adversarial: the mandatory v2→v1 degrade fallback (pub write fails)  #
 # --------------------------------------------------------------------------- #
 # push can never leave the user with nothing." A real pub failure only shows
-# up at HAL (an LLM side-effect, unmockable offline), so the contract is
+# up at NORI (an LLM side-effect, unmockable offline), so the contract is
 # pinned the only deterministic way: every degraded shape — empty render,
 # whitespace-only render, a renderer defect, --no-html — MUST fall back to
 # the complete v1 envelope (markdown verbatim + send-verbatim prompts),

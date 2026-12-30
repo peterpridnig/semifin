@@ -499,7 +499,7 @@ def test_styles_page_shell_is_valid_document():
 
 def test_styles_page_shell_bakes_back_to_hub_by_default():
     # S17b: every rendered page carries the back-to-hub pill; the href
-    # resolves against the flat pub root; the class matches HAL's pages.
+    # resolves against the flat pub root; the class matches NORI's pages.
     html = page_shell("t", "<p>x</p>")
     assert '<a class="back-btn" href="index.html">← Back to Hub</a>' in html
     assert html.count('href="index.html"') == 1  # exactly the baked pill

@@ -116,7 +116,7 @@ levels show the venue quote with a tag when it is not EUR.
 
 One line in the chat; nothing interactive, safe to pipe:
 
-    @hal run on mini:
+    @nori run on mini:
     ~/semifin/.venv/bin/python ~/semifin/scripts/trade.py buy MXL 100 58.35 --fee 1.95
 
 No `--currency` needed — the price is the venue quote (USD here for MXL),

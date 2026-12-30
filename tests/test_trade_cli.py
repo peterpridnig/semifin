@@ -675,7 +675,7 @@ def test_buy_chf_fill_converts_at_offline_rate(
             "--fee",
             "1.00",
             "--note",
-            "hal chf fill",
+            "nori chf fill",
             "--depot-yaml",
             lab.yaml,
             "--db",
@@ -690,7 +690,7 @@ def test_buy_chf_fill_converts_at_offline_rate(
     assert "cash EUR 1500 -> 1462.182" in captured.out
     rows = lab.rows("AMS.SW")
     assert rows[0]["currency"] == "CHF"
-    assert rows[0]["note"] == "cash=1462.182 | fx_rate=1.1 | hal chf fill"
+    assert rows[0]["note"] == "cash=1462.182 | fx_rate=1.1 | nori chf fill"
 
 
 def test_buy_fx_rate_override_echoed_in_note(
