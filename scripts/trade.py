@@ -26,7 +26,7 @@ Usage::
 
     .venv/bin/python scripts/trade.py buy  <SYMBOL> <QTY> <PRICE>
     .venv/bin/python scripts/trade.py sell <SYMBOL> <QTY> <PRICE>
-        [--fee F] [--currency CCY] [--ts ISO] [--note "..."]
+        [--fee F] [--fx-rate R] [--ts ISO] [--note "..."]
         [--no-cash] [--dry-run] [--json] [--db PATH]
 
     .venv/bin/python scripts/trade.py undo <ROW-ID> [--dry-run] [--db PATH]
@@ -35,14 +35,26 @@ Usage::
     .venv/bin/python scripts/trade.py show [--json] [--db PATH]
     .venv/bin/python scripts/trade.py help
 
+Currency convention (§7.2d): the account is EUR-settled — EUR is the only
+cash currency. Ledger rows keep the VENUE quote price (broker truth;
+auto-derived from the symbol suffix: .DE → EUR, .SW → CHF, else USD —
+``--currency`` verifies only). A foreign-quote fill converts qty*price+fee
+into EUR via the offline §7 rate (data/candles EUR*.db stores, the same the
+supervisor uses) or ``--fx-rate`` (EUR per one unit of the fill currency,
+broker-exact); the rate is echoed and stored on the row note
+(``fx_rate=<rate>``) so ``undo`` restores the exact EUR balance. Without
+any rate the fill is journalled WITHOUT touching cash plus a warning —
+never an invented rate (§11).
+
 Seeding an older opening lot (symbol held before this journal existed)::
 
     trade.py buy IFX.DE 50 41.20 --ts 2026-01-15T10:30 --no-cash
 
 ``--ts`` without a timezone is interpreted in the display zone
 (Europe/Berlin). A ``--no-cash`` row does not touch cash; a cash-tracked row
-stores the resulting cash amount in its note (``cash=<after> | <note>``) so
-``undo`` can restore the exact value.
+stores the resulting EUR cash amount in its note (``cash=<after>`` first,
+then ``fx_rate=<rate>`` if converted, then the user note) so ``undo`` can
+restore the exact value.
 """
 
 from __future__ import annotations
@@ -52,7 +64,7 @@ import json
 import re
 import sys
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_DOWN, ROUND_UP, Decimal, InvalidOperation
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -71,6 +83,8 @@ from src.db import (
 from src.depot import (
     DEPOT_PATH,
     _fifo_average,
+    _mark_ccy,
+    _mirror_fx_rates,
     load_depot_state,
     load_yaml_strict,
 )
@@ -80,6 +94,10 @@ from src.schemas import DepotState
 DEFAULT_CURRENCY = "EUR"
 CASH_TAG = "cash="
 CASH_TAG_NOTE_RE = re.compile(r"^cash=([0-9.]+)(?: \| .*)?$")
+#: foreign fills note ``cash=<after> | fx_rate=<rate> | <note>`` — undo reads
+#: both tags from the pipe-separated parts; the cash regex keeps matching
+#: because the cash tag stays first
+_FX_TAG = "fx_rate="
 #: undo refuses rows older than the newest entry of their symbol
 _LIST_DEFAULT_LIMIT = 100
 _LIST_MAX_LIMIT = 500
@@ -92,6 +110,74 @@ class TradeError(Exception):
 # --------------------------------------------------------------------------- #
 # formatting helpers                                                           #
 # --------------------------------------------------------------------------- #
+
+
+_REPO_TOP = Path(__file__).resolve().parents[1]
+#: offline FX candle stores (§7) — held-ccy → pair map from the watchlist
+_CANDLES_DIR = _REPO_TOP / "data" / "candles"
+
+
+def _fx_pairs() -> dict[str, str]:
+    """Watchlist `fx:` map (quote ccy → yfinance pair); empty when absent."""
+    cfg = load_watchlist_config()
+    return dict(cfg.fx.pairs) if cfg.fx is not None else {}
+
+
+_OFFLINE_RATES: dict[str, Decimal] | None = None
+
+
+def set_offline_rates(rates: dict[str, Decimal] | None) -> None:
+    """Swap the offline §7 rate source (tests: deterministic rates).
+
+    ``None`` restores the real reader (data/candles EUR*.db stores)."""
+    global _OFFLINE_RATES  # noqa: PLW0603 — module injectable, test-only
+    _OFFLINE_RATES = rates
+
+
+def _offline_rates() -> dict[str, Decimal]:
+    """`{held_ccy: units of EUR per one unit}` from offline candle stores
+    (§7.2d; the §7 EURUSD reference the supervisor already uses). Missing
+    stores ⇒ the ccy is simply absent — cash conversion then warns, never
+    invents (§11)."""
+    if _OFFLINE_RATES is not None:
+        return _OFFLINE_RATES
+    return _mirror_fx_rates(_CANDLES_DIR, _fx_pairs(), "EUR")
+
+
+def _rate_into_eur(ccy: str, rates: dict[str, Decimal]) -> Decimal | None:
+    """Offline rate converting ``ccy`` amounts into EUR; 1 for EUR itself."""
+    ccy_u = ccy.strip().upper()
+    if ccy_u == "EUR":
+        return Decimal("1")
+    return rates.get(ccy_u)
+
+
+#: display/storage quantum for the EUR cash delta (4 fractional digits)
+_DELTA_QUANT = Decimal("0.0001")
+
+
+def _rate_str(d: Decimal) -> str:
+    text = format(d, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def _resolve_fill_currency(symbol: str, currency_arg: str | None) -> str:
+    """Venue-quote fill currency (§7.2d): auto-derived from the §7.2
+    suffix heuristic; ``--currency`` verifies (mismatch is an error naming
+    the venue quote — HAL must never guess a foreign cash ccy)."""
+    venue_ccy = _mark_ccy(symbol)
+    if currency_arg is None:
+        return venue_ccy
+    arg_u = currency_arg.strip().upper()
+    if arg_u != venue_ccy:
+        raise TradeError(
+            f"--currency {arg_u} does not match {symbol}'s venue quote "
+            f"{venue_ccy} (§7.2d: prices are journalled in the venue "
+            "currency — drop the flag or correct it)"
+        )
+    return venue_ccy
 
 
 def _dec_arg(text: str, label: str) -> Decimal:
@@ -175,6 +261,10 @@ def _rows(conn, symbol: str) -> list[dict]:
     return holdings_list(conn, symbol=symbol)
 
 
+def _newest_id(rows: list[dict]) -> int | None:
+    return max((int(r["id"]) for r in rows), default=None)
+
+
 def _check_currency(rows: list[dict], ccy: str) -> None:
     """Rows of one symbol must keep one currency (FIFO prices otherwise mix)."""
     for row in rows:
@@ -184,10 +274,6 @@ def _check_currency(rows: list[dict], ccy: str) -> None:
                 f"currency mismatch: journalled {prev}, got {ccy} - "
                 "one symbol keeps one currency"
             )
-
-
-def _newest_id(rows: list[dict]) -> int | None:
-    return max((int(r["id"]) for r in rows), default=None)
 
 
 def _cash_after_note(note: str | None) -> Decimal | None:
@@ -328,12 +414,12 @@ def _record(args: argparse.Namespace, side: str) -> int:
     fee_s = _fee_str(args.fee)
     qty, price, fee = money(qty_s), money(price_s), money(fee_s)
     ts = _ts_arg(args.ts)
-    ccy = (args.currency or DEFAULT_CURRENCY).strip().upper()
 
     yaml_path = Path(args.depot_yaml) if args.depot_yaml else DEPOT_PATH
     conn = _open_db(args.db)
     try:
         rows = _rows(conn, symbol)
+        ccy = _resolve_fill_currency(symbol, args.currency)
         _check_currency(rows, ccy)
         held, _held_avg = _held(rows)
         if side == "SELL" and held <= 0:
@@ -351,24 +437,57 @@ def _record(args: argparse.Namespace, side: str) -> int:
 
         updates: dict[str, Decimal] = {}
         note = args.note
+        cash_now: dict[str, Decimal] = {}
+        base_ccy = "EUR"  # §7.2d: the account is EUR-settled — cash is EUR only
+        rate_applied: Decimal | None = None
         if not args.no_cash:
-            _, cash_now = load_cash_amounts(yaml_path)
-            if ccy not in cash_now:
+            base_ccy, cash_now = load_cash_amounts(yaml_path)
+            if base_ccy != "EUR":
                 raise TradeError(
-                    f"cash {ccy} not tracked in {yaml_path} - add the key by "
-                    "hand (quoted decimal string), or use --no-cash"
+                    f"{yaml_path}: account currency is {base_ccy}, but the "
+                    "EUR-only cash convention (§7.2d) requires EUR - fix the "
+                    "'currency:' key before booking"
                 )
-            delta = -(qty * price + fee) if side == "BUY" else (qty * price - fee)
-            after = cash_now[ccy] + delta
-            if after < 0:
-                hint = f"fix the balance first: trade.py cash {ccy} <actual>"
-                label = "buy" if side == "BUY" else "sell"
+            if "EUR" not in cash_now:
                 raise TradeError(
-                    f"{label} would drive cash {ccy} below zero "
-                    f"({_fmt_amount(cash_now[ccy])} -> "
-                    f"{_fmt_amount(after)}) - {hint}, or use --no-cash"
+                    f"{yaml_path}: cash key EUR missing - add it by hand "
+                    "(quoted decimal string), then retry"
                 )
-            updates[ccy] = after
+            if ccy == "EUR":
+                rate_applied = Decimal("1")
+            else:
+                # Venue quote ≠ EUR: convert the fill into EUR via the
+                # offline §7 rate, or --fx-rate (broker-exact, echoed).
+                if args.fx_rate is not None:
+                    rate_applied = _dec_arg(args.fx_rate, "--fx-rate")
+                    if rate_applied <= 0:
+                        raise TradeError(f"--fx-rate must be > 0, got {args.fx_rate!r}")
+                else:
+                    rate_applied = _rate_into_eur(ccy, _offline_rates())
+                if rate_applied is None:
+                    print(
+                        f"warning: no offline FX rate for {ccy} and no "
+                        "--fx-rate - fill journalled WITHOUT touching cash; "
+                        f"correct it later: trade.py cash EUR <actual>"
+                    )
+                    args = argparse.Namespace(**{**vars(args), "no_cash": True})
+            if rate_applied is not None:
+                delta_eur = (
+                    -(qty * price + fee) if side == "BUY" else (qty * price - fee)
+                )
+                delta = (delta_eur * rate_applied).quantize(
+                    _DELTA_QUANT, rounding=ROUND_DOWN if side == "BUY" else ROUND_UP
+                )
+                after = cash_now["EUR"] + delta
+                if after < 0:
+                    hint = "fix the balance first: trade.py cash EUR <actual>"
+                    label = "buy" if side == "BUY" else "sell"
+                    raise TradeError(
+                        f"{label} would drive cash EUR below zero "
+                        f"({_fmt_amount(cash_now['EUR'])} -> "
+                        f"{_fmt_amount(after)}) - {hint}, or use --no-cash"
+                    )
+                updates["EUR"] = after
         elif note is not None and note.strip().startswith(CASH_TAG):
             raise TradeError(
                 f"--note may not start with '{CASH_TAG}' (reserved for "
@@ -376,11 +495,30 @@ def _record(args: argparse.Namespace, side: str) -> int:
             )
 
         if args.dry_run:
-            _print_dry_run(side, symbol, qty_s, price_s, fee_s, ccy, updates, net, avg)
+            _print_dry_run(
+                side,
+                symbol,
+                qty_s,
+                price_s,
+                fee_s,
+                ccy,
+                updates,
+                net,
+                avg,
+                rate=rate_applied if ccy != "EUR" else None,
+                eur_delta=(updates["EUR"] - cash_now["EUR"] if updates else None),
+            )
             return 0
 
         if updates:
-            note = f"{CASH_TAG}{_fmt_amount(updates[ccy])}" + (
+            # §7.2d note shape: cash=<after-EUR> first (existing regex),
+            # conversion rate second, user note last
+            fx_part = (
+                f" | {_FX_TAG}{_rate_str(rate_applied)}"
+                if rate_applied is not None and ccy != "EUR"
+                else ""
+            )
+            note = f"{CASH_TAG}{_fmt_amount(updates['EUR'])}{fx_part}" + (
                 f" | {note}" if note else ""
             )
 
@@ -400,7 +538,7 @@ def _record(args: argparse.Namespace, side: str) -> int:
             cash_str = None
         else:
             cash_str = (
-                f"{_fmt_amount(cash_now[ccy])}->{_fmt_amount(updates[ccy])}"
+                f"{_fmt_amount(cash_now['EUR'])}->{_fmt_amount(updates['EUR'])}"
                 if updates
                 else None
             )
@@ -417,6 +555,7 @@ def _record(args: argparse.Namespace, side: str) -> int:
             net,
             avg,
             cash_failed=cash_str is None and not args.no_cash,
+            rate=rate_applied if ccy != "EUR" else None,
         )
         if args.json:
             print(f"ok {json.dumps(payload, sort_keys=True)}")
@@ -432,6 +571,7 @@ def _record(args: argparse.Namespace, side: str) -> int:
                 cash_str,
                 net,
                 avg,
+                rate=rate_applied if ccy != "EUR" else None,
             )
         return 0
     finally:
@@ -465,15 +605,18 @@ def _print_record(
     cash_str: str | None,
     net: Decimal,
     avg: Decimal,
+    rate: Decimal | None = None,
 ) -> None:
     print(
         f"ok {row_id} {symbol} {side} {_fmt_amount(Decimal(qty_s))} @ "
         f"{_fmt_amount(Decimal(price_s))} fee {_fmt_amount(Decimal(fee_s))} "
         f"{ccy}"
     )
+    if rate is not None:
+        print(f"fill converted to EUR at {_rate_str(rate)} {ccy}/EUR")
     if cash_str is not None:
         before, _sep, after = cash_str.partition("->")
-        print(f"cash {ccy} {before} -> {after}")
+        print(f"cash EUR {before} -> {after}")
     else:
         print("cash untouched (--no-cash)")
     if net > 0:
@@ -492,14 +635,19 @@ def _print_dry_run(
     updates: dict[str, Decimal],
     net: Decimal,
     avg: Decimal,
+    rate: Decimal | None = None,
+    eur_delta: Decimal | None = None,
 ) -> None:
     print(
         f"would record: {symbol} {side} {_fmt_amount(Decimal(qty_s))} @ "
         f"{_fmt_amount(Decimal(price_s))} fee {_fmt_amount(Decimal(fee_s))} "
         f"{ccy}"
     )
-    if updates:
-        print(f"cash {ccy} -> {_fmt_amount(next(iter(updates.values())))}")
+    if rate is not None:
+        print(f"fill converted to EUR at {_rate_str(rate)} {ccy}/EUR")
+    if eur_delta is not None:
+        sign = "+" if eur_delta >= 0 else ""
+        print(f"cash EUR {sign}{_fmt_amount(eur_delta)} -> applied")
     else:
         print("cash untouched (--no-cash)")
     if net > 0:
@@ -524,6 +672,7 @@ def _json_record(
     net: Decimal,
     avg: Decimal,
     cash_failed: bool,
+    rate: Decimal | None = None,
 ) -> dict:
     payload = {
         "cmd": side.lower(),
@@ -537,6 +686,8 @@ def _json_record(
         "position_qty": _fmt_amount(net),
         "position_avg": _fmt_amount(avg),
     }
+    if rate is not None:
+        payload["fx_rate"] = _rate_str(rate)
     if cash_str is not None:
         before, _sep, after = cash_str.partition("->")
         payload["cash_before"] = before
@@ -554,9 +705,11 @@ def _json_record(
 def _undo_restore(row: dict) -> tuple[Decimal | None, str]:
     """Pre-fill cash implied by a cash-tracked row -> (before, ccy).
 
-    The note records ``cash=<after>``; undoing the row means restoring the
-    balance the account had BEFORE it: BUY before = after + qty*price + fee,
-    SELL before = after - (qty*price - fee).
+    The note records ``cash=<after>`` (foreign fills additionally
+    ``fx_rate=<rate>`` first); undoing the row means restoring the balance
+    the account had BEFORE it: BUY before = after + qty*price*rate + fee*rate,
+    SELL before = after - (qty*price - fee)*rate. The rate multiplies the
+    whole EUR delta — every stored cash tag is already EUR (§7.2d).
     """
     raw = _cash_after_note(row["note"])
     if raw is None:
@@ -566,16 +719,38 @@ def _undo_restore(row: dict) -> tuple[Decimal | None, str]:
     price = money(str(row["price"]))
     fee = money(str(row["fee"]))
     assert qty is not None and price is not None and fee is not None
+    rate = _row_fx_rate(row["note"])
     if str(row["side"]).upper() == "BUY":
-        before = after + (qty * price + fee)
+        before = after + (qty * price + fee) * rate
     else:
-        before = after - (qty * price - fee)
+        before = after - (qty * price - fee) * rate
     if before < 0:
         raise TradeError(
             f"row {row['id']}: inconsistent cash tag ({_fmt_amount(after)}) - "
             "cannot restore"
         )
-    return before, str(row["currency"]).upper()
+    return before, "EUR"
+
+
+def _row_fx_rate(note: str | None) -> Decimal:
+    """Rate from a foreign fill's ``fx_rate=<rate>`` note tag; 1 otherwise.
+
+    The tag sits in the pipe-separated parts (``cash=… | fx_rate=… | note``);
+    a malformed numeric tag is a broken row (hand edit) — refuse loudly
+    rather than silently restoring the wrong balance."""
+    if note is None:
+        return Decimal("1")
+    for chunk in note.strip().split("|"):
+        part = chunk.strip()
+        if part.startswith(_FX_TAG):
+            try:
+                rate = Decimal(part[len(_FX_TAG) :])
+            except InvalidOperation as e:
+                raise TradeError(f"row note: bad fx_rate tag in {note!r}") from e
+            if rate <= 0:
+                raise TradeError(f"row note: non-positive fx_rate in {note!r}")
+            return rate
+    return Decimal("1")
 
 
 def _undo(args: argparse.Namespace) -> int:
@@ -639,6 +814,11 @@ def _set_cash(args: argparse.Namespace) -> int:
     ccy = args.currency.strip().upper()
     if not ccy.isalpha() or not (3 <= len(ccy) <= 8):
         raise TradeError(f"currency must be an alpha code like EUR: {ccy!r}")
+    if ccy != "EUR":
+        raise TradeError(
+            f"cash {ccy} not supported - the account is EUR-settled and EUR "
+            "is the only cash currency (§7.2d)"
+        )
     amount = _dec_arg(args.amount, "amount")
     if amount < 0:
         raise TradeError(f"amount must be >= 0, got {args.amount!r}")
@@ -768,7 +948,16 @@ def _help(_args: argparse.Namespace) -> int:
 
 def _add_trade_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--fee", help="broker fee charged with this fill")
-    p.add_argument("--currency", help=f"fill currency (default {DEFAULT_CURRENCY})")
+    p.add_argument(
+        "--currency",
+        help="fill currency - verification only; the venue quote is "
+        "auto-derived (§7.2d)",
+    )
+    p.add_argument(
+        "--fx-rate",
+        help="EUR per one unit of the fill currency - overrides the offline "
+        "§7 rate (echoed in output and on the row note)",
+    )
     p.add_argument("--ts", help="fill timestamp, ISO 8601 (default: now)")
     p.add_argument("--note", help="free-text note stored on the ledger row")
     p.add_argument(

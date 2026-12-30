@@ -41,6 +41,9 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S22 | Candle anatomy section in proposal HTML | ☑ | master · ☑ | 49f4789 |
 | S23 | Venue-windowing: required `venues:` map + per-venue MARK gate + PROPOSAL emission windows (review item #9) | gate✓ local (733) · master pending commit | master (serial) | — |
 | S24 | `scripts/trade.py` journal CLI (+ ledger-only depot merge) | gate✓ (767) + ruff✓ · commit | master (serial) | 4d65199 |
+| S25 | EUR-only cash convention (§7.2d): trade.py fills auto-venue-currency + EUR cash | ◐ | master (serial) · integrator | — |
+| S25b | EUR display on proposal pages | ◐ | master (serial) · integrator | — |
+| S25c | trade-howto §8 HAL contract + §1 currency semantics | ◐ | master (serial) · integrator | — |
 
 ## Log
 
@@ -493,3 +496,12 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   Gate: 700 tests green + ruff; deployed to mini (md5 77f6ccfe…, mini
   targeted 87 green), `systemctl --user restart semifin` at 18:44:48 —
   service active.
+- 2026-12-30 — **S25 opened (EUR-only cash convention)**: HAL's
+  paper-fill sweeps failed twice today booking an AMS.SW BUY at CHF
+  (`cash CHF not tracked in paper-depot.yaml`); yesterday's rebalance
+  rows show the opposite drift (foreign-venue fills as EUR). Decision
+  (user): account is EUR-settled ⇒ EUR is the ONLY cash/display currency.
+  Rows keep venue-quote prices (broker truth); cash deltas always EUR
+  (offline §7 rate, `--fx-rate` override echoed). Steps: S25 trade.py +
+  schema guard, S25b EUR display on pages, S25c docs/HAL contract.
+  Migration zero-loss (both depots: USD 0, no CHF key, all rows EUR).

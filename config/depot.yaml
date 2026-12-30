@@ -9,14 +9,16 @@
 # never vetoes by itself — it only shrinks proposals.
 #
 # 2026-12-26: depot reset — 10,000 EUR cash, no holdings.
-as_of: 2026-12-26
+# 2026-12-30: §7.2d EUR-only cash convention — the account is EUR-settled;
+# paper fills in venue currencies (USD/CHF) convert to EUR at the offline
+# §7 rate, so the only cash key is EUR. Foreign (USD) key dropped.
+as_of: 2026-12-29
 freshness_days: 7
 
 # account currency — proposals always state the currency (§7)
 currency: EUR
 
-cash: # known account balance per currency, ≥ 0, decimal strings
-  EUR: "10000.00"
-  USD: "0.00"
+cash: # EUR only (§7.2d); fills in venue currencies convert at the §7 rate
+  EUR: "1000"
 
 positions: [] # zero or more; symbol must be in the §11 watchlist allowlist

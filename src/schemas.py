@@ -609,8 +609,13 @@ class DepotState(_ContractStrict):
         return self.cash.get(currency.strip().upper(), Decimal("0"))
 
     def cash_total_eur(self) -> Decimal:
-        """All cash expressed in the state's base ``currency`` (assumes 1:1 —
-        FX conversion happens upstream via the §7 EURUSD reference rate)."""
+        """Total cash — the single EUR balance (§7.2d EUR-only convention).
+
+        The depot carries exactly one cash entry in its base currency;
+        ``sum`` over ``cash`` therefore equals that balance without any
+        1:1 cross-currency assumption. Cross-currency amounts never enter
+        the depot: FX conversion happens at the trade-CLI layer (§7
+        offline rate)."""
         return sum(self.cash.values(), Decimal("0"))
 
 

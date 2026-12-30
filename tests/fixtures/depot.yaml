@@ -10,7 +10,6 @@ currency: EUR
 
 cash:
   EUR: 1500.00
-  USD: 0.00
 
 positions:
   - symbol: IFX.DE

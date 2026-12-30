@@ -1347,6 +1347,42 @@ secondary ledger, no longer separately deferred.)*
   (`scripts/chat.py` stays read-only), order placement (§7.3), HAL push
   of fills (user may ask HAL to run the CLI).
 
+### Stage G+ — EUR-only cash convention (S25, currency fix)
+
+- ☐ **[S25] `scripts/trade.py` fills + depot schema: EUR-only cash**
+  (~½d) — HAL paper-fill root fix. The account is EUR-settled: EUR is
+  the ONLY cash/display currency everywhere (depot.yaml, proposals,
+  pages). *Convention:* (a) ledger rows keep the **venue-quote price**
+  (broker truth) — `buy`/`sell` auto-derive the fill currency from the
+  §7.2 suffix heuristic (`.DE`→EUR, `.SW`→CHF, else USD, same
+  `_mark_ccy` rule as `src/depot.py`); `--currency` becomes a
+  verification flag only (mismatch names the venue quote, exit 1).
+  (b) Cash deltas are **always EUR**: a foreign-quote fill converts
+  `qty*price+fee` via the offline §7 rate (same `data/candles/EUR*.db`
+  stores `src/depot.py::_mirror_fx_rates` reads — missing rates skip the
+  cash update with a warning, never invent); `--fx-rate <num>` overrides
+  (broker-exact rate) and is echoed in output + stored in the row note.
+  (c) `undo`/`cash` restore EUR only. *Schema guard:* the DepotState
+  loader rejects `config/depot.yaml` with a non-base `cash:` key (and
+  `cash_total_eur` documents base-only, no 1:1 sum) with a migration
+  hint. *Done:* CHF/USD-quoted buy/sell dry-run + commit + undo on an
+  EUR account green; missing-FX-store fallback warns; mismatched
+  `--currency` rejected; loader rejects foreign cash keys; 12+ new tests
+  (tests/test_trade_cli.py, tests/test_depot.py); full gate green;
+  deployed to mini (real + paper depot: drop USD key, EUR total kept).
+- ☐ **[S25b] EUR display on proposal pages + digest** (~½d) — proposal
+  HTML/markdown render sizes, stops, entry costs and size_hint in EUR
+  for every symbol; per-share venue quote kept as parenthetical
+  secondary fact (e.g. `≈ 16.69 CHF/share`); digest depot/cash tiles EUR
+  only. *Done:* renderer tests assert EUR-formatted figures and
+  secondary venue quote; no bare CHF/USD sums on user pages.
+- ☐ **[S25c] Docs: trade-howto §1/§8 + HAL contract** (~¼d) — §1
+  documents the row-currency convention (venue price, EUR cash); §8 HAL
+  line uses no `--currency` (auto-derived) and no foreign cash; runbook
+  §11 currency pointer; HAL's `md/TOOLS.md` reference updated via
+  openpaw skill chat. *Done:* howto examples show a CHF fill on an EUR
+  account end-to-end; HAL contract lines updated.
+
 ## 13. Milestones
 
 - **M1** = Stage A done (S01–S04, S04b) — data + config foundation

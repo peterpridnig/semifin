@@ -389,6 +389,17 @@ def build_depot_state(
             )
 
     cash = {entry.currency: entry.amount for entry in cfg.cash}
+    base = cfg.currency.strip().upper()
+    foreign = sorted(c for c in cash if c.strip().upper() != base)
+    if foreign:
+        # §7.2d EUR-only convention: cash lives in the base currency only —
+        # a foreign key means a stale multi-currency depot.yaml to migrate.
+        raise ValueError(
+            f"depot cash has non-base keys {', '.join(foreign)} (base "
+            f"{base}) - the EUR-only cash convention (§7.2d) keeps one "
+            "balance in the account currency; fold foreign balances into "
+            f"{base} and remove the extra cash: keys"
+        )
     as_of, ledger_newer = _older_as_of(cfg.as_of, newest_ts)
 
     # Freshness gate (§7.2): as_of older than freshness_days ⇒ stale.

@@ -63,7 +63,8 @@ def _yaml_cfg(**overrides: object) -> object:
     raw = {
         "as_of": "2026-12-20",
         "currency": "EUR",
-        "cash": {"EUR": "1500.00", "USD": "0.00"},
+        # §7.2d EUR-only convention: one cash key in the account currency
+        "cash": {"EUR": "1500.00"},
         "positions": [
             {"symbol": "IFX.DE", "qty": "50", "avg_price": "41.20"},
             {"symbol": "INTC", "qty": "100", "avg_price": "34.10"},
@@ -133,7 +134,7 @@ def test_cash_always_from_yaml(conn: sqlite3.Connection) -> None:
         _holding("2026-12-21T10:00:00Z", "INTC", "BUY", "10", "30.00"),
     ]
     state = _state(_yaml_cfg(), rows)
-    assert state.cash == {"EUR": Decimal("1500.00"), "USD": Decimal("0.00")}
+    assert state.cash == {"EUR": Decimal("1500.00")}
 
 
 def test_as_of_older_of_yaml_and_ledger(conn: sqlite3.Connection) -> None:
@@ -226,7 +227,7 @@ def test_snapshot_mirror_rows_written(conn: sqlite3.Connection) -> None:
     assert snap["currency"] == "EUR"
     assert snap["stale"] == "0"
     assert snap["cash_EUR"] == "1500.00"
-    assert snap["cash_USD"] == "0.00"
+    assert "cash_USD" not in snap  # §7.2d: EUR is the only cash key
     assert Decimal(snap["qty_IFX.DE"]) == Decimal("50.00")
     assert Decimal(snap["avg_IFX.DE"]) == Decimal("41.20")
     assert snap["src_IFX.DE"] == "yaml"
@@ -237,7 +238,7 @@ def test_mirror_snapshot_is_idempotent_replace(conn: sqlite3.Connection) -> None
     state = load_depot_state(conn, depot_path=TEST_YAML, now=NOW)
     mirror_snapshot(conn, state)
     rows = conn.execute("SELECT COUNT(*) FROM depot_snapshot").fetchone()[0]
-    assert rows == 13  # 5 meta + 2 cash + 3·2 per-symbol — a clean replace
+    assert rows == 12  # 5 meta + 1 cash + 3·2 per-symbol — a clean replace
 
 
 def test_shipped_yaml_defaults_parse() -> None:
@@ -251,6 +252,16 @@ def test_shipped_yaml_defaults_parse() -> None:
         assert entry.amount >= 0
     for pos in cfg.positions:
         assert pos.qty >= 0
+
+
+def test_foreign_cash_key_rejected() -> None:
+    """§7.2d: a non-base cash key is a stale multi-currency depot.yaml —
+    rejected by build_depot_state with a migration hint."""
+    cfg: depot._DepotCfg = _yaml_cfg(cash={"EUR": "1500.00", "CHF": "0.00"})  # type: ignore[assignment]
+    with pytest.raises(ValueError) as exc:
+        build_depot_state(cfg, [], now=NOW)
+    assert "non-base keys CHF" in str(exc.value)
+    assert "§7.2d" in str(exc.value)
 
 
 def test_yaml_dates_stay_strings_not_dates() -> None:
