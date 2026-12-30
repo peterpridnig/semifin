@@ -1390,6 +1390,22 @@ secondary ledger, no longer separately deferred.)*
   openpaw skill chat. *Done:* howto examples show a CHF fill on an EUR
   account end-to-end; NORI contract lines updated.
 
+### Stage G+ — currency signs on outputs (S28, display polish)
+
+- ☑ **[S28] Currency signs on all generated money figures** (2026-12-30,
+  ~½d) — every user-facing money figure carries its sign:
+  `€45.395` (EUR hugs the number), `CHF 16.69`, `$ 57.47`. New
+  `src/ccy.py` (`signed`, `ccy_of`, §7.2 suffix heuristic) wired into
+  the trade CLI (prices, fees, cash lines, undo restores), proposal
+  markdown (levels table, sizing cash line), decision BUY/SELL
+  rationales, proposal HTML (levels, ladder, derivation cards), digest
+  depot + proposal cards and anatomy SVG level tags. JSON payloads and
+  R1–R8 gate prose stay bare decimal strings (§11: display edges only,
+  machine contracts untouched). Digest proposal levels quantize to 2-dp
+  at render (30a4bda). *Done:* 761 tests + ruff + black green on both
+  hosts; deployed to mini (a584a51/30a4bda), supervisor restarted,
+  digest eyeballed (€9,777.12 / CHF 17.9 / €45.4).
+
 ## 13. Milestones
 
 - **M1** = Stage A done (S01–S04, S04b) — data + config foundation

@@ -45,6 +45,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S25b | EUR display on proposal + digest pages | gate✓ (779) + ruff✓ · commit | master (serial) · integrator | f3bf0be |
 | S25c | docs: howto §1/§7.1/§8 venue-price + EUR-cash semantics; runbook §11 pointer | gate✓ (779) · commit | master (serial) · integrator | — |
 | S26 | "Option C" revert: clock-blind supervisor (S23 gates removed) | gate✓ (761) + ruff✓ · commit | master (serial) · integrator | — |
+| S28 | Currency signs on generated outputs (€/CHF/$ via src/ccy.py) + digest levels 2-dp | gate✓ (761) + ruff✓ · commit + deployed | master (serial) · integrator | a584a51 / 30a4bda |
 
 ## Log
 
@@ -540,3 +541,21 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   future SELL on those rows must be journalled at the same EUR price
   (currency-mismatch guard fires otherwise) or the rows get a one-off
   correction.
+- 2026-12-30 — **S28 landed (currency signs on generated outputs)**: user
+  request — every user-facing money figure carries its currency sign
+  (€45.395 / CHF 16.69 / $ 57.47; `€` hugs the number, glyph+space
+  otherwise). New `src/ccy.py` (`signed`, `ccy_of`, §7.2 suffix
+  heuristic); wired into trade CLI (prices, fees, cash lines, undo),
+  proposal markdown (levels table, sizing cash line), decision
+  BUY/SELL rationales, proposal HTML (levels, ladder, derivation
+  cards), digest (depot card, proposal rows) and anatomy SVG tags.
+  JSON payloads + gate prose stay bare (§11 display-edge-only). Follow-up
+  commit 30a4bda: digest proposal levels quantize to 2-dp at render
+  (proposals store venue-cast full precision, e.g. CHF
+  17.8999996185 → "CHF 17.9"). Gate: 761 tests + ruff + black green
+  (elvwatt and mini). Deployed: a584a51 + 30a4bda pulled on mini, gate
+  green there, `systemctl --user restart semifin` active 13:32 CET,
+  fresh heartbeats (PROPOSAL/NEWS/SECTOR/MARK ok), digest regenerated
+  and eyeballed (€9,777.12 total, CHF 17.9 entry, €45.4 entry).
+  Risk-gate prose (R1/R2 lines in src/risk.py) intentionally left bare —
+  machine-consulted gate contract, untouched semantics.
