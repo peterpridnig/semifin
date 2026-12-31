@@ -46,7 +46,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S25c | docs: howto §1/§7.1/§8 venue-price + EUR-cash semantics; runbook §11 pointer | gate✓ (779) · commit | master (serial) · integrator | — |
 | S26 | "Option C" revert: clock-blind supervisor (S23 gates removed) | gate✓ (761) + ruff✓ · commit | master (serial) · integrator | — |
 | S28 | Currency signs on generated outputs (€/CHF/$ via src/ccy.py) + digest levels 2-dp | gate✓ (761) + ruff✓ · commit + deployed | master (serial) · integrator | a584a51 / 30a4bda |
-| S29 | Display zone Europe/Vienna (rename) + R7 off-hours wall-clock window + ISO-week boundary at Vienna midnight | gate✓ (782) + ruff✓ · commit · master (serial) · integrator | pending commit |
+| S29 | Display zone Europe/Vienna (rename) + R7 off-hours wall-clock window + ISO-week boundary at Vienna midnight | gate✓ (782) + ruff✓ · commit + deployed | master (serial) · integrator | c42b0a8 |
 
 ## Log
 
@@ -572,3 +572,6 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   (3) ISO-week windows pinned at Vienna midnight instead of UTC (§13
   weekly labels roll over at 00:00 local Monday). raspi0 heartbeat
   schedules intentionally out of scope (user: don't touch NORI/raspi0).
+  Deployed: c42b0a8 pushed + pulled on mini, gate green there (782 +
+  ruff), `systemctl --user restart semifin` active 12:56 CET, lock
+  renewed + 250 heartbeats/10 min verified after restart.
