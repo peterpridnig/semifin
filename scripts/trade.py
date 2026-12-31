@@ -51,7 +51,7 @@ Seeding an older opening lot (symbol held before this journal existed)::
     trade.py buy IFX.DE 50 41.20 --ts 2026-01-15T10:30 --no-cash
 
 ``--ts`` without a timezone is interpreted in the display zone
-(Europe/Berlin). A ``--no-cash`` row does not touch cash; a cash-tracked row
+(Europe/Vienna). A ``--no-cash`` row does not touch cash; a cash-tracked row
 stores the resulting EUR cash amount in its note (``cash=<after>`` first,
 then ``fx_rate=<rate>`` if converted, then the user note) so ``undo`` can
 restore the exact value.
@@ -227,7 +227,7 @@ def _iso_now() -> str:
 
 
 def _ts_arg(raw: str | None) -> str:
-    """--ts to aware-UTC ISO seconds; naive input = Europe/Berlin wall time."""
+    """--ts to aware-UTC ISO seconds; naive input = Europe/Vienna wall time."""
     if raw is None:
         return _iso_now()
     try:

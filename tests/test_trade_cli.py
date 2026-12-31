@@ -318,7 +318,7 @@ def test_buy_invalid_ts_rejected(lab: Lab, capsys: pytest.CaptureFixture[str]) -
     assert lab.rows() == []
 
 
-def test_buy_naive_ts_interpreted_as_berlin(
+def test_buy_naive_ts_interpreted_as_vienna(
     lab: Lab, capsys: pytest.CaptureFixture[str]
 ) -> None:
     trade.main(
@@ -337,7 +337,7 @@ def test_buy_naive_ts_interpreted_as_berlin(
         ]
     )
     rows = lab.rows("MXL")
-    # 17:30 Berlin winter = CET = UTC+1 -> 16:30 UTC
+    # 17:30 Vienna winter = CET = UTC+1 -> 16:30 UTC
     assert rows[0]["ts"].startswith("2026-01-15T16:30:00+00:00")
 
 

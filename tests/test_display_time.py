@@ -1,6 +1,6 @@
 """S20 — display clock: user-facing timestamps render in CET/CEST.
-
-Winter = CET (+1), summer = CEST (+2). Storage contracts stay UTC — the
+Winter = CET (+1), summer = CEST (+2) — zone Europe/Vienna (= Europe/Berlin
+offset-wise: both CET/CEST). Storage contracts stay UTC — the
 tests below assert that conversions happen only at the render boundary and
 that an unparseable/naive ts renders verbatim (display helpers never raise).
 """

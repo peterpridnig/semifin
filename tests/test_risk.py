@@ -23,6 +23,10 @@ RISK_CFG_PATH = Path(__file__).resolve().parents[1] / "config" / "risk.yaml"
 # free capital (cash) = 1500.00 ⇒ R1 cap 150.00; IFX.DE 2060/6970 = 29.56%.
 NOW = datetime(2026, 12, 22, 14, 30, tzinfo=UTC)  # 15:30 CET — regular hours
 OFF_HOURS_NOW = datetime(2026, 12, 22, 23, 0, tzinfo=UTC)  # 00:00 CET
+# CEST summer (UTC+2): 20:00 UTC = 22:00 Vienna wall time ⇒ inside window
+OFF_HOURS_NOW_CEST = datetime(2026, 7, 1, 20, 0, tzinfo=UTC)  # 22:00 CEST
+# 19:30 UTC = 21:30 CEST — 30 min before the window ⇒ regular hours
+CEST_BEFORE_WINDOW = datetime(2026, 7, 1, 19, 30, tzinfo=UTC)  # 21:30 CEST
 
 
 @pytest.fixture()
@@ -343,6 +347,23 @@ def test_r7_off_hours_trim(cfg: object, depot_state: DepotState) -> None:
     assert res.ok is False
     assert res.action == "trim"
     assert "50" in res.message  # 100 × 0.5
+    assert "CET/CEST" in res.message  # S29: window label is zone-based
+
+
+def test_r7_off_hours_trim_cest_summer(cfg: object, depot_state: DepotState) -> None:
+    # S29: 22:00–07:00 is Europe/Vienna *wall time* — in CEST (UTC+2) the
+    # same UTC stamps must NOT count as off-hours (old fixed-UTC+1 bug did).
+    res = _results(_ok_buy(size="100"), cfg, depot_state, now=OFF_HOURS_NOW_CEST)["R7"]
+    assert res.ok is False
+    assert res.action == "trim"
+    assert "50" in res.message  # 22:00 CEST boundary is inclusive
+
+
+def test_r7_regular_hours_cest_summer(cfg: object, depot_state: DepotState) -> None:
+    # 21:30 CEST is before the 22:00 window start ⇒ pass (fixed+1 said trim).
+    res = _results(_ok_buy(size="100"), cfg, depot_state, now=CEST_BEFORE_WINDOW)["R7"]
+    assert res.ok is True
+    assert res.action == "pass"
 
 
 def test_r7_regular_hours_pass(cfg: object, depot_state: DepotState) -> None:

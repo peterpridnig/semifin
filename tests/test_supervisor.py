@@ -1207,7 +1207,7 @@ def test_tick_runs_market_wave_while_venue_closed(
     venue is outside open/close hours still waves (no venue-closed skip)."""
     cfg_path = tmp_path / "watchlist.yaml"
     cfg_path.write_text(
-        # TESTEX hours 09:00–17:00 in Europe/Berlin; T0 is 15:00 CET Monday
+        # TESTEX hours 09:00–17:00 in Europe/Vienna; T0 is 15:00 CET Monday
         # — instead tick at 22:00 CET (20:00 UTC Sunday edge: closed venue)
         _yaml(
             ["IFX.DE"], calendar="  TESTEX:\n    open: '09:00'\n    close: '17:00'\n"

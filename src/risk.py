@@ -19,7 +19,8 @@ Rule → config key map (config/risk.yaml, user-owned):
   R4  r4_stop_min_pct/max   stop within −20%…+2% of entry, BUY only
   R5  r5_cooldown_hours     4 h per-symbol SELL de-risk cooldown (kv)
   R6  r6_earnings_buffer_hours / r6_macro_window_minutes
-  R7  r7_off_hours_start/end/factor — 22:00–07:00 CET ⇒ size × 0.5
+  R7  r7_off_hours_start/end/factor — 22:00–07:00 CET/CEST (Europe/Vienna)
+      ⇒ size × 0.5
   R8  (warning only)        add-caps breached ⇒ warning, never a veto
   KS  killswitch_drawdown_pct / killswitch_pause_hours
       drawdown ≥ −5% vs the stored depot_snapshot reference ⇒ BUY vetoed
@@ -35,13 +36,14 @@ import re
 import sqlite3
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import UTC, timedelta, timezone
+from datetime import UTC, timedelta
 from datetime import datetime as DateTime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Final
 
 from src.db import kv_set
+from src.display_time import DISPLAY_TZ
 from src.schemas import DepotState
 
 __all__ = [
@@ -596,7 +598,7 @@ def _macro_hit(now: DateTime, events: list[dict], window: timedelta) -> str | No
 
 
 # --------------------------------------------------------------------------- #
-# R7 off-hours window (CET = UTC+1 fixed per §8.2 wording)                     #
+# R7 off-hours window (Europe/Vienna wall time: CET winter / CEST summer)      #
 # --------------------------------------------------------------------------- #
 
 _MAX_HOUR = 23
@@ -604,14 +606,14 @@ _MAX_MINUTE = 59
 
 
 def _in_off_hours(now: DateTime, start_hhmm: str, end_hhmm: str) -> bool:
-    cet = now.astimezone(timezone(timedelta(hours=1))).time()
+    local = now.astimezone(DISPLAY_TZ).time()
     start = _parse_hhmm(start_hhmm)
     end = _parse_hhmm(end_hhmm)
     if start is None or end is None:
         return False
     if start <= end:
-        return start <= cet <= end
-    return cet >= start or cet <= end  # wrapping window (22:00–07:00)
+        return start <= local <= end
+    return local >= start or local <= end  # wrapping window (22:00–07:00)
 
 
 def _parse_hhmm(text: str) -> datetime.time | None:
@@ -970,7 +972,7 @@ def _rule_r7(
             rid,
             ACTION_PASS,
             f"inside regular hours ({now.isoformat()}; off-hours"
-            f" {start}–{end} CET)",
+            f" {start}–{end} CET/CEST)",
         )
     size = parse_level(_field(proposal_like, "size_hint"))
     if size is None:
@@ -978,7 +980,7 @@ def _rule_r7(
             False,
             rid,
             ACTION_TRIM,
-            f"off-hours window {start}–{end} CET — caller sizes at ×{factor}"
+            f"off-hours window {start}–{end} CET/CEST — caller sizes at ×{factor}"
             f" (no size_hint to cut)",
         )
     cut = size * factor
@@ -986,7 +988,7 @@ def _rule_r7(
         False,
         rid,
         ACTION_TRIM,
-        f"off-hours window {start}–{end} CET — size_hint {size} × {factor} = {cut}",
+        f"off-hours window {start}–{end} CET/CEST — size_hint {size} × {factor} = {cut}",
     )
 
 

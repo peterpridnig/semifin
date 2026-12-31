@@ -316,7 +316,7 @@ def test_agent_health_missing_or_bad_ts_falls_back_not_crashes() -> None:
 def test_killswitch_deadline_displayed(digest_html_file: Path) -> None:
     text = digest_html_file.read_text(encoding="utf-8")
     assert "killswitch: active until" in text
-    # S20: the deadline is rendered local (Europe/Berlin) — storage stayed UTC
+    # S20: the deadline is rendered local (Europe/Vienna) — storage stayed UTC
     deadline = (NOW + timedelta(hours=6)).isoformat(timespec="seconds")
     assert ts_local(deadline) in text
     ks_line = next(line for line in text.splitlines() if "active until" in line)

@@ -35,7 +35,7 @@ accept `--json` for a single-line `ok {json}` payload.
   either way.
 - Skip cash entirely: `--no-cash` (still bumps `as_of`); a warning appears
   when the venue quote has no offline §7 rate.
-- Different timestamp: `--ts "2026-12-29 14:32"` (naive = Europe/Berlin).
+- Different timestamp: `--ts "2026-12-29 14:32"` (naive = Europe/Vienna).
 - A note for later: `--note "Tradegate, limit 41.30"`.
 
 ## 2. Preview before recording

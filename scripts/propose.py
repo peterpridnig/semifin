@@ -88,7 +88,7 @@ from src.db import (
 from src.db import open as open_db
 from src.decision import assemble, empty_depot_state
 from src.depot import load_depot_state
-from src.display_time import ts_local
+from src.display_time import DISPLAY_TZ, ts_local
 from src.proposal_render import render
 from src.risk import load_risk_config
 
@@ -309,12 +309,17 @@ def _iso_week_label(dt: datetime) -> str:
 
 
 def _parse_iso_week(label: str) -> tuple[datetime, datetime]:
-    """ISO ``YYYY-Www`` → (week_start, week_end_exclusive) UTC datetimes."""
+    """ISO ``YYYY-Www`` → (week_start, week_end_exclusive) UTC datetimes.
+
+    S29: week days start at Europe/Vienna midnight (CET/CEST), not UTC —
+    the label rolls over at 00:00 local Monday, matching the user's clock.
+    """
     match = _ISO_WEEK_RE.match(label.strip())
     if match is None:
         raise ValueError(f"invalid ISO week label (YYYY-Www): {label!r}")
     monday = date.fromisocalendar(int(match.group(1)), int(match.group(2)), 1)
-    start = datetime(monday.year, monday.month, monday.day, tzinfo=UTC)
+    start_local = datetime(monday.year, monday.month, monday.day, tzinfo=DISPLAY_TZ)
+    start = start_local.astimezone(UTC)
     return start, start + timedelta(days=7)
 
 

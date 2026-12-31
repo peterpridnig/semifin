@@ -312,7 +312,7 @@ _TOOL_LINE_CAP = 200
 
 def _localize_ts_fields(result: JsonDict) -> JsonDict:
     """S20: convert tz-aware ISO 'ts'/'time' fields in a tool result to the
-    Europe/Berlin display clock before they reach the prompt/answer —
+    Europe/Vienna display clock before they reach the prompt/answer —
     read-only, storage layers untouched."""
     if not isinstance(result, dict):
         return result

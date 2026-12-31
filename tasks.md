@@ -46,6 +46,7 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
 | S25c | docs: howto §1/§7.1/§8 venue-price + EUR-cash semantics; runbook §11 pointer | gate✓ (779) · commit | master (serial) · integrator | — |
 | S26 | "Option C" revert: clock-blind supervisor (S23 gates removed) | gate✓ (761) + ruff✓ · commit | master (serial) · integrator | — |
 | S28 | Currency signs on generated outputs (€/CHF/$ via src/ccy.py) + digest levels 2-dp | gate✓ (761) + ruff✓ · commit + deployed | master (serial) · integrator | a584a51 / 30a4bda |
+| S29 | Display zone Europe/Vienna (rename) + R7 off-hours wall-clock window + ISO-week boundary at Vienna midnight | gate✓ (782) + ruff✓ · commit · master (serial) · integrator | pending commit |
 
 ## Log
 
@@ -559,3 +560,15 @@ Authoritative step list: `docs/full-proposal.md` §12. Flow per
   and eyeballed (€9,777.12 total, CHF 17.9 entry, €45.4 entry).
   Risk-gate prose (R1/R2 lines in src/risk.py) intentionally left bare —
   machine-consulted gate contract, untouched semantics.
+- 2026-12-31 — **S29 opened (Europe/Vienna timezone alignment)**: user rule
+  "all time specs in CET winter resp. CEST summer" + explicit pick of
+  Europe/Vienna as the name. Audit: storage stays UTC (S20 contract);
+  all user-facing renders already zone-based (DST correct); only real
+  non-conformance was R7's fixed UTC+1 window. Steps: (1) `DISPLAY_TZ`
+  → Europe/Vienna (identical zone, CET/CEST labels unchanged), wording
+  sweep across code/comment/docs/tests; (2) R7 `_in_off_hours` fixed-1h
+  offset → `DISPLAY_TZ` wall clock, messages/spec/risk.yaml reworded to
+  CET/CEST, CEST fixtures added (22:00 CEST trims, 21:30 CEST passes);
+  (3) ISO-week windows pinned at Vienna midnight instead of UTC (§13
+  weekly labels roll over at 00:00 local Monday). raspi0 heartbeat
+  schedules intentionally out of scope (user: don't touch NORI/raspi0).

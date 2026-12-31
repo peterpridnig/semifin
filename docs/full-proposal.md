@@ -856,7 +856,7 @@ in their `risks` field; the LLM only writes commentary.
 | R4 stop-loss sanity | mandatory stop on every BUY, within −20%/+2% of entry_zone | slippage cap 0.5% | executor-only slippage cap replaced by a levels sanity gate (levels come from briefs, never LLM-invented) |
 | R5 de-risk cooldown | 4 h per symbol after a SELL de-risk proposal | "Cooldown after stop-out 4h per symbol" | cooldown applies to the *next proposal* for that symbol (HOLD forced or suppressed) |
 | R6 event blackout | Earnings: from **12 h before the scheduled release until the first post-event brief**; macro events (Fed, CPI): ±60 min | same | earnings dates auto-ingested daily from yfinance's earnings calendar into a user-overridable `events` table; BUY/SELL suppressed inside the window, HOLD instead |
-| R7 off-hours size cut | proposals generated 22:00–07:00 CET ⇒ `size_hint` × 0.5 | "reduced size 22:00–07:00 CET" | user sees the reduced suggestion, sizes differently if wanted |
+| R7 off-hours size cut | proposals generated 22:00–07:00 Europe/Vienna wall time (CET winter / CEST summer) ⇒ `size_hint` × 0.5 | "reduced size 22:00–07:00 CET" | user sees the reduced suggestion, sizes differently if wanted |
 | R8 no double-buy | position above avg-price + add caps ⇒ warning | — | §8.1 trigger; warning, not a veto |
 
 Notes:
@@ -1242,7 +1242,8 @@ supervised step each time** (elvwatt never runs the loop or fires installs).
 - ☑ **[S20] Display clock: user-facing timestamps in CET/CEST, storage
   stays UTC** (~2h) — `src/display_time.py` (`DISPLAY_TZ =
   ZoneInfo("Europe/Berlin")`, `to_local`, `ts_local`) renders aware
-  timestamps in Peter's local clock with the right winter/summer label
+  timestamps in Peter's local clock (Europe/Vienna) with the right
+  winter/summer label
   (CET +1 / CEST +2); DST follows the zone, not a fixed offset. Wired
   into every user-facing renderer: proposal render head, propose
   list/show, digest (news drought/headline, agent-health, killswitch
@@ -1405,6 +1406,28 @@ secondary ledger, no longer separately deferred.)*
   at render (30a4bda). *Done:* 761 tests + ruff + black green on both
   hosts; deployed to mini (a584a51/30a4bda), supervisor restarted,
   digest eyeballed (€9,777.12 / CHF 17.9 / €45.4).
+
+### Stage G+ — timezone alignment (S29, Europe/Vienna)
+
+- ☑ **[S29] Display zone Europe/Vienna + R7 wall-clock window + ISO-week
+  boundary** (2026-12-31, ~½d) — user rule: every user-facing time spec
+  follows CET winter / CEST summer, named Europe/Vienna. (1)
+  `src/display_time.py::DISPLAY_TZ` → `ZoneInfo("Europe/Vienna")` —
+  zone-identical to Berlin (0 offset/tzname mismatches over 8 y), so
+  every render is byte-identical; wording sweep across
+  `scripts/trade.py` (naive `--ts`), `scripts/chat.py`, howto, spec and
+  test comments. (2) **R7 off-hours fix** — `_in_off_hours` replaces its
+  fixed `UTC+1` offset with `DISPLAY_TZ`: the 22:00–07:00 cut now means
+  Vienna wall time in both seasons (previously it ran effectively
+  23:00–08:00 in CEST summer); messages + `docs/full-proposal.md` §8.2
+  table + `config/risk.yaml` comments reworded to "CET/CEST
+  (Europe/Vienna)"; new CEST fixtures (20:00 UTC = 22:00 CEST ⇒ trim;
+  19:30 UTC = 21:30 CEST ⇒ pass). (3) `scripts/propose.py`
+  `_parse_iso_week` pins week windows at Vienna midnight instead of UTC
+  midnight (§13 weekly labels roll over at 00:00 local Monday).
+  *Done:* 782 tests green + ruff/black clean; R7 sanity proof
+  (UTC stamps map to Vienna wall time in both seasons). raspi0 NORI
+  heartbeat schedules deliberately out of scope (user instruction).
 
 ## 13. Milestones
 
